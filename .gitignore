@@ -218,3 +218,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+.env
+.venv/
+node_modules/
+*.log
+.vscode/settings.json
+~$*.docx
