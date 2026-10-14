@@ -1,20 +1,19 @@
 import argparse
 
-from .correlation import correlate, fail
+from .correlation import fail
 from .db import engine
+from .incidents import codigo, historico, listar, sync_incidents
 from .repository import load_rede, restore_all, save_status
 
 
-def mostrar(rede) -> None:
-    incidentes = correlate(rede)
-    if not incidentes:
-        print("Nenhum incidente aberto.")
+def imprimir_lista() -> None:
+    linhas = listar(engine)
+    if not linhas:
+        print("Nenhum incidente registrado.")
         return
-    for i in incidentes:
-        print(f"Incidente: causa raiz {i.root} | prioridade {i.priority} | "
-              f"{i.clients} clientes | {len(i.suppressed)} suprimidos")
-        if i.suppressed:
-            print("  suprimidos:", ", ".join(sorted(i.suppressed)))
+    for r in linhas:
+        print(f"{codigo(r.id)} | {r.status:<11} | {r.root:<8} | {r.priority:<7} | "
+              f"{r.clients} clientes | {r.suppressed_count} suprimidos")
 
 
 def main() -> None:
@@ -22,23 +21,30 @@ def main() -> None:
     sub = ap.add_subparsers(dest="cmd", required=True)
     q = sub.add_parser("queda", help="simula a queda de um equipamento")
     q.add_argument("equipamento")
-    sub.add_parser("estado", help="mostra os incidentes atuais")
     sub.add_parser("restaurar", help="volta todos os equipamentos para 'up'")
+    sub.add_parser("incidentes", help="atualiza e lista os incidentes")
+    h = sub.add_parser("historico", help="mostra a linha do tempo de um incidente")
+    h.add_argument("numero", type=int)
     args = ap.parse_args()
+
+    if args.cmd == "historico":
+        for e in historico(engine, args.numero):
+            print(f"{e.at:%H:%M:%S} [{e.author}] {e.description}")
+        return
 
     if args.cmd == "restaurar":
         restore_all(engine)
-        print("Todos os equipamentos voltaram a 'up'.")
-        return
-
-    rede = load_rede(engine)
-    if args.cmd == "queda":
+    elif args.cmd == "queda":
+        rede = load_rede(engine)
         if args.equipamento not in rede:
             raise SystemExit(f"'{args.equipamento}' não existe. Opções: "
                              + ", ".join(sorted(rede)))
         fail(rede, args.equipamento)
         save_status(engine, rede)
-    mostrar(rede)
+
+    for linha in sync_incidents(engine):
+        print("•", linha)
+    imprimir_lista()
 
 
 if __name__ == "__main__":
