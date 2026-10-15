@@ -93,7 +93,7 @@ def sync_incidents(engine: Engine) -> list[str]:
 def listar(engine: Engine):
     with engine.connect() as conn:
         return conn.execute(text(
-            "SELECT i.id, d.name AS root, i.status, i.priority, i.clients, i.suppressed_count "
+            "SELECT i.id, d.name AS root, i.status, i.priority, i.clients, i.suppressed_count, i.assigned_to "
             "FROM incidents i JOIN devices d ON d.id = i.root_device_id ORDER BY i.id"
         )).all()
 
