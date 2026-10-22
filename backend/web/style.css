@@ -91,3 +91,6 @@ input, select { background: var(--bg); color: var(--tx); border: 1px solid var(-
   .me { margin-top: 0; }
   .main { padding: 20px; }
 }
+
+.node.susp { background: #0f2a1e; border-color: var(--warn); border-style: dashed; }
+.ponto.susp { background: transparent; border: 2px dashed var(--warn); }

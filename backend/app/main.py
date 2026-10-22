@@ -19,6 +19,7 @@ from .db import engine
 from .incidents import _evento, codigo, historico, listar, sync_incidents
 from .repository import load_rede, restore_all, save_status
 from .security import DUMMY_HASH, create_token, hash_password, verify_password
+from .cycle import DOWN_AFTER, inject_fault, repair_fault, run_cycle, streaks
 
 # o Windows às vezes registra .js como texto puro, e o navegador então recusa o script
 mimetypes.add_type("application/javascript", ".js")
@@ -154,6 +155,7 @@ def me(user: Usuario = Depends(usuario_atual)):
 def topology(user: Usuario = Depends(usuario_atual)):
     rede = load_rede(engine)
     raizes = set(root_causes(rede))
+    falhas = streaks(engine)
     resposta = []
     for n in sorted(rede.values(), key=lambda x: x.name):
         total = sum(rede[x].clients for x in [n.name] + descendants(rede, n.name))
@@ -162,7 +164,8 @@ def topology(user: Usuario = Depends(usuario_atual)):
             papel = "causa_raiz" if n.name in raizes else "suprimido"
         resposta.append({"name": n.name, "type": n.type, "parent": n.parent,
                          "status": n.status, "role": papel,
-                         "clients": n.clients, "clients_total": total})
+                         "clients": n.clients, "clients_total": total,
+                         "fail_streak": falhas.get(n.name, 0), "down_after": DOWN_AFTER})
     return resposta
 
 
@@ -336,6 +339,39 @@ def simular_restauracao(request: Request, user: Usuario = Depends(exigir("noc"))
     restore_all(engine)
     audit("simulacao", user.username, None, "restaurar", ip_de(request))
     return {"resumo": sync_incidents(engine), "incidentes": _lista()}
+
+
+@app.post("/simulate/falha/{nome}")
+def injetar_falha(nome: str, request: Request, user: Usuario = Depends(exigir("noc"))):
+    _exigir_simulacao()
+    try:
+        n = inject_fault(engine, nome)
+    except KeyError:
+        raise HTTPException(404, f"Equipamento '{nome}' não existe")
+    audit("simulacao", user.username, nome, "falha injetada", ip_de(request))
+    return {"equipamentos_afetados": n, "ciclos_para_detectar": DOWN_AFTER}
+
+
+@app.post("/simulate/reparar/{nome}")
+def reparar_falha(nome: str, request: Request, user: Usuario = Depends(exigir("noc"))):
+    _exigir_simulacao()
+    try:
+        n = repair_fault(engine, nome)
+    except KeyError:
+        raise HTTPException(404, f"Equipamento '{nome}' não existe")
+    audit("simulacao", user.username, nome, "falha reparada", ip_de(request))
+    return {"equipamentos_afetados": n}
+
+
+@app.post("/simulate/ciclo")
+def avancar_ciclo(request: Request, n: int = Query(1, ge=1, le=10),
+                  user: Usuario = Depends(exigir("noc"))):
+    _exigir_simulacao()
+    resumo: list[str] = []
+    for _ in range(n):
+        resumo += run_cycle(engine)
+    audit("simulacao", user.username, None, f"{n} ciclo(s)", ip_de(request))
+    return {"resumo": resumo, "incidentes": _lista()}
 
 
 # ---------- interface web (arquivos estáticos em backend/web) ----------

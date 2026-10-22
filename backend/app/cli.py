@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 
 from .auth import audit
 from .correlation import fail
+from .cycle import DOWN_AFTER, inject_fault, repair_fault, run_cycle
 from .db import engine
 from .incidents import codigo, historico, listar, sync_incidents
 from .repository import load_rede, restore_all, save_status
@@ -46,9 +47,15 @@ def criar_usuario(args) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(prog="python -m app.cli")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    q = sub.add_parser("queda", help="simula a queda de um equipamento")
+    q = sub.add_parser("queda", help="queda instantânea, sem histerese")
     q.add_argument("equipamento")
-    sub.add_parser("restaurar", help="volta todos os equipamentos para 'up'")
+    f = sub.add_parser("falha", help=f"injeta uma falha simulada (detectada após {DOWN_AFTER} ciclos)")
+    f.add_argument("equipamento")
+    rp = sub.add_parser("reparar", help="o equipamento e os dependentes voltam a responder")
+    rp.add_argument("equipamento")
+    cc = sub.add_parser("ciclo", help="avança ciclos de coleta simulados")
+    cc.add_argument("-n", type=int, default=1, help="quantidade de ciclos (1 a 50)")
+    sub.add_parser("restaurar", help="volta tudo ao normal e apaga falhas e contadores")
     sub.add_parser("incidentes", help="atualiza e lista os incidentes")
     h = sub.add_parser("historico", help="mostra a linha do tempo de um incidente")
     h.add_argument("numero", type=int)
@@ -65,6 +72,24 @@ def main() -> None:
     if args.cmd == "historico":
         for e in historico(engine, args.numero):
             print(f"{e.at:%H:%M:%S} [{e.author}] {e.description}")
+        return
+
+    if args.cmd in ("falha", "reparar"):
+        acao = inject_fault if args.cmd == "falha" else repair_fault
+        try:
+            n = acao(engine, args.equipamento)
+        except KeyError:
+            raise SystemExit(f"'{args.equipamento}' não existe.")
+        verbo = "deixaram de responder" if args.cmd == "falha" else "voltaram a responder"
+        print(f"{n} equipamento(s) {verbo}. Avance os ciclos com: python -m app.cli ciclo -n 3")
+        return
+
+    if args.cmd == "ciclo":
+        for i in range(max(1, min(args.n, 50))):
+            print(f"-- ciclo {i + 1}")
+            for linha in run_cycle(engine):
+                print("•", linha)
+        imprimir_lista()
         return
 
     if args.cmd == "restaurar":

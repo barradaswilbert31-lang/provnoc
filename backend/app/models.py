@@ -21,6 +21,10 @@ class Device(Base):
     status: Mapped[str] = mapped_column(String(10), default="up", server_default="up")
     status_since: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
+    fail_streak: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    ok_streak: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    sim_fault: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
+
     __table_args__ = (
         CheckConstraint("type IN ('router','pop','olt','cto','switch','radio')", name="ck_devices_type"),
         CheckConstraint("status IN ('up','down','unknown')", name="ck_devices_status"),
