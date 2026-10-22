@@ -1,0 +1,375 @@
+// ProvNOC: interface web em JavaScript puro, sem etapa de build.
+// Regra de segurança: todo texto vindo da API entra na página como nó de texto,
+// nunca como HTML, para que dados do banco não executem código no navegador.
+
+const ATIVOS = ["open", "in_progress", "waiting"];
+const PERFIL = { noc: "NOC", tecnico: "Técnico de campo", gestor: "Gestor" };
+const STATUS = { open: "Aberto", in_progress: "Em atendimento", waiting: "Aguardando",
+                 resolved: "Resolvido", closed: "Fechado", merged: "Unido" };
+const COR_STATUS = { open: "bad", in_progress: "warn", waiting: "warn",
+                     resolved: "ok", closed: "mute", merged: "mute" };
+const TRANSICOES = { open: ["in_progress"], in_progress: ["waiting", "resolved"],
+                     waiting: ["in_progress", "resolved"], resolved: ["closed", "in_progress"] };
+const ROTULO_ACAO = { in_progress: "Assumir / em atendimento", waiting: "Marcar como aguardando",
+                      resolved: "Resolver", closed: "Fechar" };
+const TIPOS = { router: "Roteador", pop: "POP", olt: "OLT", cto: "CTO", switch: "Switch", radio: "Rádio" };
+const ESTADO_EQ = { up: "online", down: "fora do ar", unknown: "desconhecido" };
+
+const raiz = document.getElementById("app");
+const state = { token: sessionStorage.getItem("provnoc_token"), user: null,
+                filtro: "todos", alvo: "OLT-02" };
+
+// ---------- utilitários ----------
+function h(tag, props = {}, ...filhos) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (v !== false && v != null) el.setAttribute(k, v);
+  }
+  for (const f of filhos.flat()) {
+    if (f == null || f === false) continue;
+    el.append(f instanceof Node ? f : document.createTextNode(String(f)));
+  }
+  return el;
+}
+
+async function api(caminho, { method = "GET", json, body } = {}) {
+  const headers = {};
+  if (state.token) headers.Authorization = "Bearer " + state.token;
+  if (json !== undefined) { headers["Content-Type"] = "application/json"; body = JSON.stringify(json); }
+  const r = await fetch(caminho, { method, headers, body });
+  if (r.status === 401 && state.token) { sair(); throw new Error("Sessão expirada. Entre novamente."); }
+  const dados = await r.json().catch(() => null);
+  if (!r.ok) {
+    const d = dados && dados.detail;
+    throw new Error(typeof d === "string" ? d
+      : Array.isArray(d) ? d.map(x => x.msg).join("; ") : "Erro " + r.status);
+  }
+  return dados;
+}
+
+const quando = iso => (iso ? new Date(iso).toLocaleString("pt-BR") : "—");
+const chip = (texto, cor) => h("span", { class: "chip " + cor }, texto);
+const prioridadeChip = p => chip(p, p === "Crítica" ? "bad" : p === "Alta" ? "warn" : "info");
+const statusChip = s => chip(STATUS[s] || s, COR_STATUS[s] || "mute");
+const botao = (texto, aoClicar, classe = "primary") => h("button", { class: "btn " + classe, type: "button", onclick: aoClicar }, texto);
+
+function toast(msg, tipo = "bad") {
+  const t = h("div", { class: "toast " + tipo, role: "status" }, msg);
+  document.body.append(t);
+  setTimeout(() => t.remove(), 6000);
+}
+
+function sair() {
+  sessionStorage.removeItem("provnoc_token");
+  state.token = null;
+  state.user = null;
+  location.hash = "#/";
+  desenhar();
+}
+
+function shell(titulo, subtitulo, acoes, conteudo, ativo) {
+  const itens = [["dashboard", "Dashboard"], ["topologia", "Topologia"], ["incidentes", "Incidentes"]];
+  if (state.user.role === "gestor") itens.push(["usuarios", "Usuários e perfis"]);
+  return h("div", { class: "layout" },
+    h("aside", { class: "side" },
+      h("div", { class: "brand" }, "ProvNOC"),
+      h("div", { class: "brand-sub" }, "Gestão de rede para provedores"),
+      h("nav", {}, itens.map(([id, nome]) =>
+        h("a", { href: "#/" + id, class: "nav" + (id === ativo ? " on" : "") }, nome))),
+      h("div", { class: "me" },
+        h("strong", {}, state.user.name),
+        h("span", {}, "Perfil: " + PERFIL[state.user.role]),
+        botao("Sair", sair, "ghost"))),
+    h("main", { class: "main" },
+      h("header", { class: "top" },
+        h("div", {}, h("h1", {}, titulo), h("p", { class: "muted" }, subtitulo)),
+        h("div", { class: "actions" }, acoes)),
+      conteudo));
+}
+
+// ---------- telas ----------
+function telaLogin(erro = "") {
+  const msg = h("div", { class: "notice bad", role: "alert", hidden: !erro }, erro);
+  const usuario = h("input", { id: "usuario", name: "username", autocomplete: "username", required: "" });
+  const senha = h("input", { id: "senha", name: "password", type: "password", autocomplete: "current-password", required: "" });
+  const entrar = h("button", { class: "btn primary", type: "submit" }, "Entrar");
+  const form = h("form", { class: "card login-card", onsubmit: async ev => {
+      ev.preventDefault();
+      entrar.disabled = true;
+      msg.hidden = true;
+      try {
+        const r = await api("/auth/login", { method: "POST",
+          body: new URLSearchParams({ username: usuario.value.trim(), password: senha.value }) });
+        sessionStorage.setItem("provnoc_token", r.access_token);
+        state.token = r.access_token;
+        state.user = null;
+        location.hash = "#/dashboard";
+        desenhar();
+      } catch (e) {
+        msg.textContent = e.message;
+        msg.hidden = false;
+        senha.value = "";
+      } finally { entrar.disabled = false; }
+    } },
+    h("h1", {}, "ProvNOC"),
+    h("p", { class: "muted" }, "Da falha ao chamado em um único fluxo."),
+    msg,
+    h("label", { for: "usuario" }, "Usuário", usuario),
+    h("label", { for: "senha" }, "Senha", senha),
+    entrar);
+  return h("div", { class: "center" }, form);
+}
+
+function telaErro(msg) {
+  return h("div", { class: "center" }, h("div", { class: "card login-card" },
+    h("h2", {}, "Não foi possível carregar"), h("p", { class: "muted" }, msg),
+    botao("Tentar de novo", desenhar), botao("Sair", sair, "ghost")));
+}
+
+async function telaDashboard() {
+  const [topo, incs] = await Promise.all([api("/topology"), api("/incidents")]);
+  const ativos = incs.filter(i => ATIVOS.includes(i.status));
+  const total = topo.length;
+  const online = topo.filter(n => n.status === "up").length;
+  const suprimidos = topo.filter(n => n.role === "suprimido").length;
+  const base = (topo.find(n => n.parent === null) || {}).clients_total || 0;
+  const afetados = ativos.reduce((s, i) => s + i.clients, 0);
+  const pct = base ? Math.round(afetados * 100 / base) : 0;
+  const kpi = (rotulo, valor, cor = "") => h("div", { class: "card kpi" },
+    h("span", { class: "muted" }, rotulo), h("strong", { class: cor }, valor));
+  const recentes = incs.slice().sort((a, b) => b.id - a.id).slice(0, 8);
+  const lista = recentes.length
+    ? h("div", { class: "rolagem" }, tabelaIncidentes(recentes))
+    : h("p", { class: "muted" }, "Nenhum incidente registrado. A rede está operando normalmente.");
+  return shell("Visão geral da rede", total + " equipamentos monitorados", [], [
+    h("div", { class: "grid kpis" },
+      kpi("Equipamentos online", online + " / " + total, online === total ? "ok" : "warn"),
+      kpi("Incidentes ativos", ativos.length, ativos.length ? "bad" : "ok"),
+      kpi("Clientes afetados", afetados + " de " + base + " (" + pct + "%)", afetados ? "bad" : "ok"),
+      kpi("Dependentes suprimidos", suprimidos, suprimidos ? "warn" : "ok")),
+    h("div", { class: "card" }, h("h3", {}, "Incidentes recentes"), h("div", { class: "chips" }), lista),
+  ], "dashboard");
+}
+
+function noArvore(n, filhos) {
+  const kids = filhos[n.name] || [];
+  const cor = n.role === "causa_raiz" ? "bad" : n.role === "suprimido" ? "warn" : "ok";
+  const caixa = h("div", { class: "node " + cor },
+    h("strong", {}, n.name),
+    h("span", { class: "muted" }, TIPOS[n.type] || n.type),
+    h("span", {}, n.clients_total + " clientes"),
+    n.role ? h("em", {}, n.role === "causa_raiz" ? "causa raiz" : "suprimido") : null);
+  if (!kids.length) return caixa;
+  const folhas = kids.every(k => !(filhos[k.name] || []).length);
+  return h("div", { class: "branch" }, caixa,
+    h("div", { class: "kids" + (folhas ? " leaf-row" : "") }, kids.map(k => noArvore(k, filhos))));
+}
+
+async function simular(caminho, descricao) {
+  try {
+    await api(caminho, { method: "POST" });
+    toast(descricao, "ok");
+  } catch (e) {
+    toast(e.message === "Not Found" ? "Simulação desativada neste ambiente" : e.message);
+  }
+  desenhar();
+}
+
+async function telaTopologia() {
+  const topo = await api("/topology");
+  const filhos = {};
+  topo.forEach(n => { (filhos[n.parent ?? ""] ||= []).push(n); });
+  const nomes = topo.map(n => n.name).sort();
+  if (!nomes.includes(state.alvo)) state.alvo = nomes[0];
+  const acoes = [];
+  if (state.user.role === "noc") {
+    acoes.push(
+      h("select", { "aria-label": "Equipamento", onchange: ev => { state.alvo = ev.target.value; } },
+        nomes.map(nm => h("option", { value: nm, selected: nm === state.alvo }, nm))),
+      botao("Simular queda", () => simular("/simulate/queda/" + encodeURIComponent(state.alvo),
+        "Queda simulada: " + state.alvo), "danger"),
+      botao("Restaurar tudo", () => simular("/simulate/restaurar", "Todos os equipamentos restaurados"), "ghost"));
+  }
+  const algum = topo.some(n => n.status === "down");
+  return shell("Topologia da rede", algum ? "Há equipamentos fora do ar" : "Operação normal: todos os equipamentos online",
+    acoes, [
+      h("div", { class: "legenda" },
+        h("span", {}, h("i", { class: "ponto ok" }), "Online"),
+        h("span", {}, h("i", { class: "ponto bad" }), "Fora do ar (causa raiz)"),
+        h("span", {}, h("i", { class: "ponto warn" }), "Suprimido (pai fora do ar)")),
+      h("div", { class: "card rolagem" }, (filhos[""] || []).map(n => noArvore(n, filhos))),
+    ], "topologia");
+}
+
+function tabelaIncidentes(lista) {
+  return h("table", { class: "tabela" },
+    h("thead", {}, h("tr", {}, ["Código", "Causa raiz", "Prioridade", "Clientes", "Suprimidos", "Status", "Atribuído a"]
+      .map(t => h("th", {}, t)))),
+    h("tbody", {}, lista.map(i => h("tr", { class: "clicavel", onclick: () => { location.hash = "#/incidente/" + i.id; } },
+      h("td", {}, h("a", { href: "#/incidente/" + i.id }, i.code)),
+      h("td", {}, i.root), h("td", {}, prioridadeChip(i.priority)),
+      h("td", {}, i.clients), h("td", {}, i.suppressed_count),
+      h("td", {}, statusChip(i.status)), h("td", {}, i.assigned_to)))));
+}
+
+async function telaIncidentes() {
+  const todos = await api("/incidents");
+  const f = state.filtro;
+  const lista = todos
+    .filter(i => f === "ativos" ? ATIVOS.includes(i.status)
+      : f === "resolvidos" ? ["resolved", "closed", "merged"].includes(i.status) : true)
+    .sort((a, b) => b.id - a.id);
+  const seletor = h("select", { "aria-label": "Filtro", onchange: ev => { state.filtro = ev.target.value; desenhar(); } },
+    [["todos", "Todos"], ["ativos", "Ativos"], ["resolvidos", "Resolvidos"]]
+      .map(([v, t]) => h("option", { value: v, selected: v === f }, t)));
+  return shell("Incidentes", "Um incidente por causa raiz; prioridade calculada pelo impacto", [seletor],
+    h("div", { class: "card rolagem" },
+      lista.length ? tabelaIncidentes(lista) : h("p", { class: "muted" }, "Nenhum incidente neste filtro.")),
+    "incidentes");
+}
+
+async function alterarChamado(id, corpo) {
+  try {
+    await api("/incidents/" + id, { method: "PATCH", json: corpo });
+    toast("Chamado atualizado.", "ok");
+  } catch (e) { toast(e.message); }
+  desenhar();
+}
+
+function painelAcoes(d) {
+  const papel = state.user.role;
+  const botoes = [];
+  if (["noc", "tecnico"].includes(papel)) {
+    for (const s of TRANSICOES[d.status] || []) botoes.push(botao(ROTULO_ACAO[s], () => alterarChamado(d.id, { status: s })));
+  }
+  if (["noc", "gestor"].includes(papel) && ATIVOS.includes(d.status)) {
+    for (const a of ["NOC", "Técnico de campo"]) {
+      if (a !== d.assigned_to) botoes.push(botao("Atribuir a " + a, () => alterarChamado(d.id, { assigned_to: a }), "ghost"));
+    }
+  }
+  return h("div", { class: "card" }, h("h3", {}, "Ações"),
+    h("div", { class: "chips" }, botoes.length ? botoes
+      : h("p", { class: "muted" }, "Sem ações disponíveis para o seu perfil neste estado.")));
+}
+
+async function telaIncidente(id) {
+  try {
+    if (!/^\d+$/.test(id || "")) throw new Error("Incidente inválido");
+    const d = await api("/incidents/" + id);
+    const afetadas = d.affected.length;
+    return shell(d.code + " · " + d.root.name,
+      d.merged_into ? "Unido ao " + d.merged_into : "Aberto em " + quando(d.opened_at),
+      [h("a", { class: "btn ghost", href: "#/incidentes" }, "← Incidentes")], [
+        h("div", { class: "grid cols" },
+          h("div", { class: "card" }, h("h3", {}, "Causa raiz"),
+            h("dl", { class: "info" },
+              h("dt", {}, "Equipamento"), h("dd", {}, d.root.name),
+              h("dt", {}, "Tipo"), h("dd", {}, TIPOS[d.root.type] || d.root.type),
+              h("dt", {}, "Pai"), h("dd", {}, d.root.parent
+                ? d.root.parent + " (" + (ESTADO_EQ[d.root.parent_status] || "—") + ")" : "sem pai"))),
+          h("div", { class: "card" }, h("h3", {}, "Impacto"),
+            h("dl", { class: "info" },
+              h("dt", {}, "Status"), h("dd", {}, statusChip(d.status)),
+              h("dt", {}, "Prioridade"), h("dd", {}, prioridadeChip(d.priority)),
+              h("dt", {}, "Clientes"), h("dd", {}, d.clients),
+              h("dt", {}, "Equipamentos"), h("dd", {}, afetadas ? afetadas + " afetados" : "—"),
+              h("dt", {}, "Atribuído a"), h("dd", {}, d.assigned_to),
+              h("dt", {}, "Resolvido em"), h("dd", {}, quando(d.resolved_at))))),
+        h("div", { class: "card" }, h("h3", {}, "Alertas suprimidos (" + d.suppressed.length + ")"),
+          h("div", { class: "chips" }, d.suppressed.length ? d.suppressed.map(s => chip(s, "warn"))
+            : h("p", { class: "muted" }, "Nenhum dependente suprimido."))),
+        painelAcoes(d),
+        h("div", { class: "card" }, h("h3", {}, "Linha do tempo"),
+          h("ol", { class: "linha" }, d.timeline.map(e => h("li", {},
+            h("time", {}, quando(e.at) + " · " + e.author), h("span", {}, e.description))))),
+      ], "incidentes");
+  } catch (e) {
+    if (!state.token) throw e;
+    return shell("Incidente", "", [], h("div", { class: "card" },
+      h("div", { class: "notice bad", role: "alert" }, e.message),
+      h("p", {}, h("a", { href: "#/incidentes" }, "← Voltar para a lista"))), "incidentes");
+  }
+}
+
+async function editarUsuario(id, corpo) {
+  try { await api("/users/" + id, { method: "PATCH", json: corpo }); toast("Usuário atualizado.", "ok"); }
+  catch (e) { toast(e.message); }
+  desenhar();
+}
+
+async function telaUsuarios() {
+  const [usuarios, log] = await Promise.all([api("/users"), api("/audit?limit=50")]);
+  const campo = {
+    u: h("input", { id: "n-usuario", required: "", pattern: "[a-z0-9._-]{3,30}", autocomplete: "off", title: "3 a 30 caracteres: a-z, 0-9, ponto, _ e -" }),
+    n: h("input", { id: "n-nome", required: "", minlength: "2", maxlength: "100", autocomplete: "off" }),
+    s: h("input", { id: "n-senha", type: "password", required: "", minlength: "12", maxlength: "128", autocomplete: "new-password" }),
+    p: h("select", { id: "n-perfil" }, Object.entries(PERFIL).map(([v, t]) => h("option", { value: v }, t))),
+  };
+  const form = h("form", { class: "card form", onsubmit: async ev => {
+      ev.preventDefault();
+      try {
+        await api("/users", { method: "POST", json: { username: campo.u.value.trim(),
+          name: campo.n.value.trim(), password: campo.s.value, role: campo.p.value } });
+        toast("Usuário criado.", "ok");
+        desenhar();
+      } catch (e) { toast(e.message); }
+    } },
+    h("label", { for: "n-usuario" }, "Usuário", campo.u),
+    h("label", { for: "n-nome" }, "Nome", campo.n),
+    h("label", { for: "n-senha" }, "Senha (mínimo 12)", campo.s),
+    h("label", { for: "n-perfil" }, "Perfil", campo.p),
+    h("button", { class: "btn primary", type: "submit" }, "Criar usuário"));
+  const tUsuarios = h("table", { class: "tabela" },
+    h("thead", {}, h("tr", {}, ["Usuário", "Nome", "Perfil", "Ativo", "Último acesso", ""].map(t => h("th", {}, t)))),
+    h("tbody", {}, usuarios.map(u => h("tr", {},
+      h("td", {}, u.username), h("td", {}, u.name),
+      h("td", {}, h("select", { "aria-label": "Perfil de " + u.username, onchange: ev => editarUsuario(u.id, { role: ev.target.value }) },
+        Object.entries(PERFIL).map(([v, t]) => h("option", { value: v, selected: v === u.role }, t)))),
+      h("td", {}, chip(u.active ? "Ativo" : "Inativo", u.active ? "ok" : "mute")),
+      h("td", {}, quando(u.last_login_at)),
+      h("td", {}, botao(u.active ? "Desativar" : "Ativar", () => editarUsuario(u.id, { active: !u.active }), "ghost"))))));
+  const tLog = h("table", { class: "tabela" },
+    h("thead", {}, h("tr", {}, ["Data", "Usuário", "Ação", "Objeto", "Detalhe", "IP"].map(t => h("th", {}, t)))),
+    h("tbody", {}, log.map(a => h("tr", {}, h("td", {}, quando(a.at)), h("td", {}, a.username ?? "—"),
+      h("td", {}, a.action), h("td", {}, a.object ?? "—"), h("td", {}, a.detail ?? "—"), h("td", {}, a.ip ?? "—")))));
+  return shell("Usuários e perfis", "Controle de acesso por perfil (RBAC) com trilha de auditoria", [], [
+    form,
+    h("div", { class: "card rolagem" }, h("h3", {}, "Usuários"), tUsuarios),
+    h("div", { class: "card rolagem" }, h("h3", {}, "Log de auditoria (últimos 50)"), tLog),
+  ], "usuarios");
+}
+
+// ---------- roteamento ----------
+function telaPorRota(nome, arg) {
+  switch (nome) {
+    case "topologia": return telaTopologia();
+    case "incidentes": return telaIncidentes();
+    case "incidente": return telaIncidente(arg);
+    case "usuarios": return state.user.role === "gestor" ? telaUsuarios() : telaDashboard();
+    default: return telaDashboard();
+  }
+}
+
+let sequencia = 0;
+async function desenhar() {
+  const minha = ++sequencia;
+  if (!state.token) { raiz.replaceChildren(telaLogin()); return; }
+  try {
+    if (!state.user) state.user = await api("/me");
+    const [, nome = "dashboard", arg] = location.hash.split("/");
+    const tela = await telaPorRota(nome, arg);
+    if (minha === sequencia) raiz.replaceChildren(tela);
+  } catch (e) {
+    if (minha === sequencia && state.token) raiz.replaceChildren(telaErro(e.message));
+  }
+}
+
+window.addEventListener("hashchange", desenhar);
+setInterval(() => {
+  const digitando = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement && document.activeElement.tagName);
+  if (!state.token || document.hidden || digitando || location.hash.startsWith("#/usuarios")) return;
+  desenhar();
+}, 10000);
+desenhar();

@@ -1,9 +1,13 @@
+import mimetypes
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
 from fastapi.security import OAuth2PasswordRequestForm
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -16,6 +20,10 @@ from .incidents import _evento, codigo, historico, listar, sync_incidents
 from .repository import load_rede, restore_all, save_status
 from .security import DUMMY_HASH, create_token, hash_password, verify_password
 
+# o Windows às vezes registra .js como texto puro, e o navegador então recusa o script
+mimetypes.add_type("application/javascript", ".js")
+mimetypes.add_type("text/css", ".css")
+
 app = FastAPI(title="ProvNOC", version="0.2.0")
 app.add_middleware(
     CORSMiddleware,
@@ -23,6 +31,22 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+       "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+
+
+@app.middleware("http")
+async def cabecalhos_de_seguranca(request: Request, call_next):
+    resposta = await call_next(request)
+    resposta.headers["X-Content-Type-Options"] = "nosniff"
+    resposta.headers["Referrer-Policy"] = "no-referrer"
+    if request.url.path.startswith("/app"):
+        resposta.headers["Content-Security-Policy"] = CSP
+        resposta.headers["X-Frame-Options"] = "DENY"
+        resposta.headers["Cache-Control"] = "no-store"
+    return resposta
+
 
 ATIVOS = {"open", "in_progress", "waiting"}
 TRANSICOES = {
@@ -312,3 +336,13 @@ def simular_restauracao(request: Request, user: Usuario = Depends(exigir("noc"))
     restore_all(engine)
     audit("simulacao", user.username, None, "restaurar", ip_de(request))
     return {"resumo": sync_incidents(engine), "incidentes": _lista()}
+
+
+# ---------- interface web (arquivos estáticos em backend/web) ----------
+WEB = Path(__file__).resolve().parent.parent / "web"
+app.mount("/app", StaticFiles(directory=WEB, html=True), name="web")
+
+
+@app.get("/", include_in_schema=False)
+def raiz():
+    return RedirectResponse("/app/")
