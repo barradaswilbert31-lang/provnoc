@@ -155,12 +155,14 @@ async function telaDashboard() {
 
 function noArvore(n, filhos) {
   const kids = filhos[n.name] || [];
-  const cor = n.role === "causa_raiz" ? "bad" : n.role === "suprimido" ? "warn" : "ok";
+  const suspeito = n.status === "up" && n.fail_streak > 0;
+  const cor = n.role === "causa_raiz" ? "bad" : n.role === "suprimido" ? "warn" : suspeito ? "susp" : "ok";
   const caixa = h("div", { class: "node " + cor },
     h("strong", {}, n.name),
     h("span", { class: "muted" }, TIPOS[n.type] || n.type),
     h("span", {}, n.clients_total + " clientes"),
-    n.role ? h("em", {}, n.role === "causa_raiz" ? "causa raiz" : "suprimido") : null);
+    n.role ? h("em", {}, n.role === "causa_raiz" ? "causa raiz" : "suprimido") : null,
+    suspeito ? h("em", {}, "falha " + n.fail_streak + "/" + n.down_after) : null);
   if (!kids.length) return caixa;
   const folhas = kids.every(k => !(filhos[k.name] || []).length);
   return h("div", { class: "branch" }, caixa,
@@ -185,18 +187,26 @@ async function telaTopologia() {
   if (!nomes.includes(state.alvo)) state.alvo = nomes[0];
   const acoes = [];
   if (state.user.role === "noc") {
+    const alvo = () => encodeURIComponent(state.alvo);
     acoes.push(
       h("select", { "aria-label": "Equipamento", onchange: ev => { state.alvo = ev.target.value; } },
         nomes.map(nm => h("option", { value: nm, selected: nm === state.alvo }, nm))),
-      botao("Simular queda", () => simular("/simulate/queda/" + encodeURIComponent(state.alvo),
-        "Queda simulada: " + state.alvo), "danger"),
+      botao("Injetar falha", () => simular("/simulate/falha/" + alvo(),
+        "Falha injetada em " + state.alvo + ". Avance os ciclos."), "danger"),
+      botao("Avançar ciclo", () => simular("/simulate/ciclo", "Ciclo avançado")),
+      botao("Reparar falha", () => simular("/simulate/reparar/" + alvo(),
+        "Falha reparada em " + state.alvo + ". Avance os ciclos."), "ghost"),
       botao("Restaurar tudo", () => simular("/simulate/restaurar", "Todos os equipamentos restaurados"), "ghost"));
   }
   const algum = topo.some(n => n.status === "down");
-  return shell("Topologia da rede", algum ? "Há equipamentos fora do ar" : "Operação normal: todos os equipamentos online",
-    acoes, [
+  const confirmando = topo.some(n => n.status === "up" && n.fail_streak > 0);
+  const subtitulo = algum ? "Há equipamentos fora do ar"
+    : confirmando ? "Falha em confirmação: avance os ciclos de coleta"
+    : "Operação normal: todos os equipamentos online";
+  return shell("Topologia da rede", subtitulo, acoes, [
       h("div", { class: "legenda" },
         h("span", {}, h("i", { class: "ponto ok" }), "Online"),
+        h("span", {}, h("i", { class: "ponto susp" }), "Falha em confirmação (n/3)"),
         h("span", {}, h("i", { class: "ponto bad" }), "Fora do ar (causa raiz)"),
         h("span", {}, h("i", { class: "ponto warn" }), "Suprimido (pai fora do ar)")),
       h("div", { class: "card rolagem" }, (filhos[""] || []).map(n => noArvore(n, filhos))),
