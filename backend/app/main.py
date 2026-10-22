@@ -1,18 +1,22 @@
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
+from .auth import Usuario, audit, exigir, ip_de, usuario_atual
 from .config import settings
 from .correlation import descendants, fail, root_causes
 from .db import engine
 from .incidents import _evento, codigo, historico, listar, sync_incidents
 from .repository import load_rede, restore_all, save_status
+from .security import DUMMY_HASH, create_token, hash_password, verify_password
 
-app = FastAPI(title="ProvNOC", version="0.1.0")
+app = FastAPI(title="ProvNOC", version="0.2.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173"],  # interface React em desenvolvimento
@@ -27,20 +31,44 @@ TRANSICOES = {
     "waiting": {"in_progress", "resolved"},
     "resolved": {"closed", "in_progress"},
 }
+TECNICO = "Técnico de campo"
+MAX_TENTATIVAS = 5
+BLOQUEIO_MINUTOS = 15
 
 
 class Alteracao(BaseModel):
     status: Literal["in_progress", "waiting", "resolved", "closed"] | None = None
     assigned_to: Literal["NOC", "Técnico de campo"] | None = None
-    author: str = Field(default="NOC", max_length=30)
+
+
+class NovoUsuario(BaseModel):
+    username: str = Field(pattern=r"^[a-z0-9._-]{3,30}$")
+    name: str = Field(min_length=2, max_length=100)
+    password: str = Field(min_length=12, max_length=128)
+    role: Literal["noc", "tecnico", "gestor"]
+
+
+class EditaUsuario(BaseModel):
+    role: Literal["noc", "tecnico", "gestor"] | None = None
+    active: bool | None = None
 
 
 def _lista() -> list[dict]:
     return [
         {"id": r.id, "code": codigo(r.id), "root": r.root, "status": r.status,
-         "priority": r.priority, "clients": r.clients, "suppressed_count": r.suppressed_count}
+         "priority": r.priority, "clients": r.clients,
+         "suppressed_count": r.suppressed_count, "assigned_to": r.assigned_to}
         for r in listar(engine)
     ]
+
+
+def _visivel(user: Usuario, assigned_to: str) -> bool:
+    return user.role != "tecnico" or assigned_to == TECNICO
+
+
+def _negar(request: Request, user: Usuario, motivo: str):
+    audit("acesso_negado", user.username, request.url.path, motivo, ip_de(request))
+    raise HTTPException(403, "Perfil sem permissão para esta ação")
 
 
 def _exigir_simulacao() -> None:
@@ -48,13 +76,58 @@ def _exigir_simulacao() -> None:
         raise HTTPException(404, "Simulação desativada neste ambiente")
 
 
+# ---------- público ----------
 @app.get("/health")
 def health():
     return {"status": "ok"}
 
 
+# ---------- autenticação ----------
+@app.post("/auth/login")
+def login(request: Request, form: OAuth2PasswordRequestForm = Depends()):
+    ip = ip_de(request)
+    agora = datetime.now(timezone.utc)
+    resposta = None
+    with engine.begin() as conn:
+        u = conn.execute(text(
+            "SELECT id, username, name, role, password_hash, active, failed_attempts, "
+            "locked_until FROM users WHERE username = :u FOR UPDATE"),
+            {"u": form.username}).one_or_none()
+        ok = verify_password(form.password, u.password_hash if u else DUMMY_HASH)
+        bloqueado = bool(u and u.locked_until and u.locked_until > agora)
+        if u and u.active and ok and not bloqueado:
+            conn.execute(text("UPDATE users SET failed_attempts = 0, locked_until = NULL, "
+                              "last_login_at = now() WHERE id = :i"), {"i": u.id})
+            audit("login", u.username, ip=ip, conn=conn)
+            resposta = {"access_token": create_token(u.username), "token_type": "bearer",
+                        "role": u.role, "name": u.name}
+        else:
+            if u and u.active and not bloqueado:
+                tentativas = u.failed_attempts + 1
+                if tentativas >= MAX_TENTATIVAS:
+                    conn.execute(text("UPDATE users SET failed_attempts = 0, "
+                                      "locked_until = :ate WHERE id = :i"),
+                                 {"ate": agora + timedelta(minutes=BLOQUEIO_MINUTOS), "i": u.id})
+                    audit("conta_bloqueada", u.username, ip=ip, conn=conn)
+                else:
+                    conn.execute(text("UPDATE users SET failed_attempts = :t WHERE id = :i"),
+                                 {"t": tentativas, "i": u.id})
+            audit("login_falha", form.username, ip=ip, conn=conn)
+    if resposta is None:
+        # mesma resposta para usuário inexistente, senha errada, conta bloqueada ou inativa
+        raise HTTPException(401, "Usuário ou senha inválidos",
+                            headers={"WWW-Authenticate": "Bearer"})
+    return resposta
+
+
+@app.get("/me")
+def me(user: Usuario = Depends(usuario_atual)):
+    return {"id": user.id, "username": user.username, "name": user.name, "role": user.role}
+
+
+# ---------- topologia e incidentes ----------
 @app.get("/topology")
-def topology():
+def topology(user: Usuario = Depends(usuario_atual)):
     rede = load_rede(engine)
     raizes = set(root_causes(rede))
     resposta = []
@@ -70,13 +143,12 @@ def topology():
 
 
 @app.get("/incidents")
-def incidents(status: str | None = None):
-    lista = _lista()
-    return [i for i in lista if status is None or i["status"] == status]
+def incidents(status: str | None = None, user: Usuario = Depends(usuario_atual)):
+    return [i for i in _lista()
+            if (status is None or i["status"] == status) and _visivel(user, i["assigned_to"])]
 
 
-@app.get("/incidents/{incident_id}")
-def incident_detail(incident_id: int):
+def _detalhe(incident_id: int) -> dict:
     with engine.connect() as conn:
         inc = conn.execute(text(
             "SELECT i.id, i.status, i.priority, i.clients, i.assigned_to, i.opened_at, "
@@ -85,11 +157,9 @@ def incident_detail(incident_id: int):
             {"i": incident_id}).one_or_none()
     if inc is None:
         raise HTTPException(404, "Incidente não encontrado")
-
     rede = load_rede(engine)
     raiz = rede[inc.root]
-    ativo = inc.status in ATIVOS
-    abaixo = descendants(rede, inc.root) if ativo else []
+    abaixo = descendants(rede, inc.root) if inc.status in ATIVOS else []
     return {
         "id": inc.id, "code": codigo(inc.id), "status": inc.status,
         "priority": inc.priority, "clients": inc.clients, "assigned_to": inc.assigned_to,
@@ -97,7 +167,6 @@ def incident_detail(incident_id: int):
         "merged_into": codigo(inc.merged_into_id) if inc.merged_into_id else None,
         "root": {"name": raiz.name, "type": raiz.type, "parent": raiz.parent,
                  "parent_status": rede[raiz.parent].status if raiz.parent else None},
-        # só faz sentido enquanto o incidente está ativo
         "affected": [{"name": x, "clients": rede[x].clients, "status": rede[x].status}
                      for x in ([inc.root] + abaixo)],
         "suppressed": sorted(x for x in abaixo if rede[x].status == "down"),
@@ -106,17 +175,31 @@ def incident_detail(incident_id: int):
     }
 
 
+@app.get("/incidents/{incident_id}")
+def incident_detail(incident_id: int, user: Usuario = Depends(usuario_atual)):
+    d = _detalhe(incident_id)
+    if not _visivel(user, d["assigned_to"]):
+        raise HTTPException(404, "Incidente não encontrado")
+    return d
+
+
 @app.patch("/incidents/{incident_id}")
-def update_incident(incident_id: int, body: Alteracao):
+def update_incident(incident_id: int, body: Alteracao, request: Request,
+                    user: Usuario = Depends(usuario_atual)):
     if body.status is None and body.assigned_to is None:
         raise HTTPException(422, "Informe status e/ou assigned_to")
+    if body.status and user.role not in ("noc", "tecnico"):
+        _negar(request, user, "alterar status")
+    if body.assigned_to and user.role not in ("noc", "gestor"):
+        _negar(request, user, "delegar chamado")
+    ip = ip_de(request)
     try:
         with engine.begin() as conn:
             inc = conn.execute(text(
-                "SELECT i.id, i.status, d.name AS root FROM incidents i "
+                "SELECT i.id, i.status, i.assigned_to, d.name AS root FROM incidents i "
                 "JOIN devices d ON d.id = i.root_device_id WHERE i.id = :i FOR UPDATE OF i"),
                 {"i": incident_id}).one_or_none()
-            if inc is None:
+            if inc is None or not _visivel(user, inc.assigned_to):
                 raise HTTPException(404, "Incidente não encontrado")
 
             if body.status:
@@ -135,30 +218,97 @@ def update_incident(incident_id: int, body: Alteracao):
                     extra = ""
                 conn.execute(text(f"UPDATE incidents SET status = :s{extra} WHERE id = :i"),
                              {"s": body.status, "i": incident_id})
-                _evento(conn, incident_id, f"Status alterado: {inc.status} → {body.status}", body.author)
+                _evento(conn, incident_id,
+                        f"Status alterado: {inc.status} → {body.status}", user.username)
+                audit("chamado_status", user.username, codigo(incident_id),
+                      f"{inc.status} -> {body.status}", ip, conn)
 
             if body.assigned_to:
                 conn.execute(text("UPDATE incidents SET assigned_to = :a WHERE id = :i"),
                              {"a": body.assigned_to, "i": incident_id})
-                _evento(conn, incident_id, f"Atribuído a {body.assigned_to}", body.author)
+                _evento(conn, incident_id, f"Atribuído a {body.assigned_to}", user.username)
+                audit("chamado_atribuicao", user.username, codigo(incident_id),
+                      body.assigned_to, ip, conn)
     except IntegrityError:
         raise HTTPException(409, "Já existe incidente ativo para esta causa raiz")
-    return incident_detail(incident_id)
+    return _detalhe(incident_id)
 
 
+# ---------- usuários e auditoria (gestor) ----------
+@app.get("/users")
+def listar_usuarios(user: Usuario = Depends(exigir("gestor"))):
+    with engine.connect() as conn:
+        rows = conn.execute(text(
+            "SELECT id, username, name, role, active, last_login_at, created_at "
+            "FROM users ORDER BY id")).all()
+    return [dict(r._mapping) for r in rows]
+
+
+@app.post("/users", status_code=201)
+def criar_usuario(body: NovoUsuario, request: Request,
+                  user: Usuario = Depends(exigir("gestor"))):
+    try:
+        with engine.begin() as conn:
+            novo = conn.execute(text(
+                "INSERT INTO users (username, name, password_hash, role) "
+                "VALUES (:u, :n, :h, :r) RETURNING id"),
+                {"u": body.username, "n": body.name,
+                 "h": hash_password(body.password), "r": body.role}).scalar_one()
+            audit("usuario_criado", user.username, body.username, body.role,
+                  ip_de(request), conn)
+    except IntegrityError:
+        raise HTTPException(409, "Nome de usuário já existe")
+    return {"id": novo, "username": body.username, "name": body.name, "role": body.role}
+
+
+@app.patch("/users/{user_id}")
+def editar_usuario(user_id: int, body: EditaUsuario, request: Request,
+                   user: Usuario = Depends(exigir("gestor"))):
+    if body.role is None and body.active is None:
+        raise HTTPException(422, "Informe role e/ou active")
+    if user_id == user.id and (body.active is False or (body.role and body.role != "gestor")):
+        raise HTTPException(409, "Você não pode desativar nem rebaixar a própria conta")
+    with engine.begin() as conn:
+        alvo = conn.execute(text(
+            "SELECT username, role, active FROM users WHERE id = :i FOR UPDATE"),
+            {"i": user_id}).one_or_none()
+        if alvo is None:
+            raise HTTPException(404, "Usuário não encontrado")
+        role = body.role or alvo.role
+        ativo = alvo.active if body.active is None else body.active
+        conn.execute(text("UPDATE users SET role = :r, active = :a WHERE id = :i"),
+                     {"r": role, "a": ativo, "i": user_id})
+        audit("usuario_alterado", user.username, alvo.username,
+              f"perfil {alvo.role}->{role}; ativo {alvo.active}->{ativo}", ip_de(request), conn)
+    return {"id": user_id, "username": alvo.username, "role": role, "active": ativo}
+
+
+@app.get("/audit")
+def auditoria(limit: int = Query(100, ge=1, le=500),
+              user: Usuario = Depends(exigir("gestor"))):
+    with engine.connect() as conn:
+        rows = conn.execute(text(
+            "SELECT at, username, action, object, detail, ip FROM audit_log "
+            "ORDER BY id DESC LIMIT :n"), {"n": limit}).all()
+    return [dict(r._mapping) for r in rows]
+
+
+# ---------- simulação (somente NOC, e só se habilitada) ----------
 @app.post("/simulate/queda/{nome}")
-def simular_queda(nome: str):
+def simular_queda(nome: str, request: Request, user: Usuario = Depends(exigir("noc"))):
     _exigir_simulacao()
     rede = load_rede(engine)
     if nome not in rede:
         raise HTTPException(404, f"Equipamento '{nome}' não existe")
     fail(rede, nome)
     save_status(engine, rede)
+    audit("simulacao", user.username, nome, "queda", ip_de(request))
     return {"resumo": sync_incidents(engine), "incidentes": _lista()}
 
 
 @app.post("/simulate/restaurar")
-def simular_restauracao():
+def simular_restauracao(request: Request, user: Usuario = Depends(exigir("noc"))):
     _exigir_simulacao()
     restore_all(engine)
+    audit("simulacao", user.username, None, "restaurar", ip_de(request))
     return {"resumo": sync_incidents(engine), "incidentes": _lista()}

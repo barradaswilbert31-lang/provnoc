@@ -1,0 +1,30 @@
+import pytest
+from sqlalchemy import text
+
+from app.db import engine
+from app.security import create_token, hash_password
+
+SENHA_TESTE = "senha-de-teste-123"
+_HASH = hash_password(SENHA_TESTE)  # calculado uma vez só, para os testes ficarem rápidos
+
+
+def _apagar() -> None:
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM audit_log WHERE username LIKE :p OR object LIKE :p"),
+                     {"p": "teste\\_%"})
+        conn.execute(text("DELETE FROM users WHERE username LIKE :p"), {"p": "teste\\_%"})
+
+
+@pytest.fixture
+def autenticar():
+    """Cria um usuário de teste com o perfil pedido e devolve o cabeçalho de autenticação."""
+    def _auth(perfil: str, username: str | None = None) -> dict:
+        username = username or f"teste_{perfil}"
+        with engine.begin() as conn:
+            conn.execute(text(
+                "INSERT INTO users (username, name, password_hash, role) "
+                "VALUES (:u, :n, :h, :r) ON CONFLICT (username) DO NOTHING"),
+                {"u": username, "n": f"Teste {perfil}", "h": _HASH, "r": perfil})
+        return {"Authorization": f"Bearer {create_token(username)}"}
+    yield _auth
+    _apagar()

@@ -17,7 +17,7 @@ def _limpar():
 
 
 @pytest.fixture(autouse=True)
-def ambiente(monkeypatch):
+def ambiente(monkeypatch, autenticar):
     monkeypatch.setattr(settings, "enable_simulation", True)
     try:
         restore_all(engine)
@@ -27,6 +27,7 @@ def ambiente(monkeypatch):
         pytest.skip("banco indisponível ou migração não aplicada")
     if n != 18:
         pytest.skip("rode simulator/seed.py antes")
+    client.headers.update(autenticar("noc"))
     yield
     restore_all(engine)
     _limpar()
