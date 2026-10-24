@@ -94,3 +94,9 @@ input, select { background: var(--bg); color: var(--tx); border: 1px solid var(-
 
 .node.susp { background: #0f2a1e; border-color: var(--warn); border-style: dashed; }
 .ponto.susp { background: transparent; border: 2px dashed var(--warn); }
+
+.barra { display: grid; gap: 4px; margin-top: 12px; }
+.trilho { background: var(--bg); border-radius: 6px; height: 14px; overflow: hidden; }
+.preench { display: block; height: 100%; }
+.preench.bad { background: var(--bad); }
+.preench.ok { background: var(--ok); }

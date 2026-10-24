@@ -16,7 +16,7 @@ from .auth import Usuario, audit, exigir, ip_de, usuario_atual
 from .config import settings
 from .correlation import descendants, fail, root_causes
 from .db import engine
-from .incidents import _evento, codigo, historico, listar, sync_incidents
+from .incidents import _evento, codigo, historico, listar, metricas, sync_incidents
 from .repository import load_rede, restore_all, save_status
 from .security import DUMMY_HASH, create_token, hash_password, verify_password
 from .cycle import DOWN_AFTER, inject_fault, repair_fault, run_cycle, streaks
@@ -167,6 +167,11 @@ def topology(user: Usuario = Depends(usuario_atual)):
                          "clients": n.clients, "clients_total": total,
                          "fail_streak": falhas.get(n.name, 0), "down_after": DOWN_AFTER})
     return resposta
+
+
+@app.get("/metrics/correlation")
+def metricas_correlacao(user: Usuario = Depends(exigir("noc", "gestor"))):
+    return metricas(engine)
 
 
 @app.get("/incidents")

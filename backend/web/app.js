@@ -128,8 +128,17 @@ function telaErro(msg) {
     botao("Tentar de novo", desenhar), botao("Sair", sair, "ghost")));
 }
 
+function barra(rotulo, pct, cor) {
+  const preench = h("i", { class: "preench " + cor });
+  preench.style.width = pct + "%";   // por CSSOM: a política de segurança bloqueia style inline
+  return h("div", { class: "barra" }, h("span", { class: "muted" }, rotulo),
+    h("div", { class: "trilho" }, preench));
+}
+
 async function telaDashboard() {
-  const [topo, incs] = await Promise.all([api("/topology"), api("/incidents")]);
+  const pode = ["noc", "gestor"].includes(state.user.role);
+  const [topo, incs, met] = await Promise.all([api("/topology"), api("/incidents"),
+    pode ? api("/metrics/correlation") : Promise.resolve(null)]);
   const ativos = incs.filter(i => ATIVOS.includes(i.status));
   const total = topo.length;
   const online = topo.filter(n => n.status === "up").length;
@@ -143,13 +152,21 @@ async function telaDashboard() {
   const lista = recentes.length
     ? h("div", { class: "rolagem" }, tabelaIncidentes(recentes))
     : h("p", { class: "muted" }, "Nenhum incidente registrado. A rede está operando normalmente.");
+  const comparativo = met && met.alertas_em_incidentes > 0 ? h("div", { class: "card" },
+    h("h3", {}, "Com e sem correlação"),
+    h("p", { class: "muted" }, "Alertas que o NOC teria de tratar, contados como mudanças de estado para “fora do ar”."),
+    barra("Sem correlação: " + met.alertas_em_incidentes + " alertas", 100, "bad"),
+    barra("Com correlação: " + met.incidentes + " incidente(s)",
+      Math.max(2, 100 * met.incidentes / met.alertas_em_incidentes), "ok"),
+    h("p", {}, "Redução de " + met.reducao_percentual.toLocaleString("pt-BR") + "% no volume a tratar")) : null;
   return shell("Visão geral da rede", total + " equipamentos monitorados", [], [
     h("div", { class: "grid kpis" },
       kpi("Equipamentos online", online + " / " + total, online === total ? "ok" : "warn"),
       kpi("Incidentes ativos", ativos.length, ativos.length ? "bad" : "ok"),
       kpi("Clientes afetados", afetados + " de " + base + " (" + pct + "%)", afetados ? "bad" : "ok"),
       kpi("Dependentes suprimidos", suprimidos, suprimidos ? "warn" : "ok")),
-    h("div", { class: "card" }, h("h3", {}, "Incidentes recentes"), h("div", { class: "chips" }), lista),
+    comparativo,
+    h("div", { class: "card" }, h("h3", {}, "Incidentes recentes"), lista),
   ], "dashboard");
 }
 

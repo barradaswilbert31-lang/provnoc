@@ -41,7 +41,7 @@ SELECT count(*), coalesce(sum(clients), 0) FROM sub
 
 ids = {}
 with engine.begin() as conn:
-    conn.execute(text("TRUNCATE devices"))  # só dados simulados; nunca em produção
+    conn.execute(text("TRUNCATE devices CASCADE"))  # só dados simulados; apaga também incidentes, medições e alertas
     for nome, tipo, pai, ip, clientes in REDE:
         ids[nome] = str(uuid.uuid4())
         conn.execute(INSERIR, {
