@@ -1,15 +1,19 @@
 import argparse
 import getpass
 import re
+import time
 
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from .auth import audit
+from .collector import collect_cycle
+from .config import settings
 from .correlation import fail
 from .cycle import DOWN_AFTER, inject_fault, repair_fault, run_cycle
 from .db import engine
 from .incidents import codigo, historico, listar, metricas, sync_incidents
+from .lab import derrubar, desfazer, preparar, religar
 from .repository import load_rede, restore_all, save_status
 from .security import hash_password
 
@@ -44,6 +48,40 @@ def criar_usuario(args) -> None:
     print(f"Usuário '{args.username}' criado com perfil {args.perfil}.")
 
 
+def comando_lab(args) -> None:
+    if not settings.enable_simulation:
+        raise SystemExit("O laboratório só funciona com ENABLE_SIMULATION=true no .env")
+    try:
+        if args.acao == "preparar":
+            n = preparar(engine)
+        elif args.acao == "desfazer":
+            n = desfazer(engine)
+        else:
+            if not args.equipamento:
+                raise SystemExit(f"Informe o equipamento. Exemplo: lab {args.acao} OLT-02")
+            n = (derrubar if args.acao == "derrubar" else religar)(engine, args.equipamento)
+    except ValueError as e:
+        raise SystemExit(str(e))
+    print(f"{n} endereço(s) atualizado(s).")
+
+
+def comando_coletar(args) -> None:
+    total = max(1, min(args.n, 1000))
+    intervalo = max(1, args.intervalo)
+    try:
+        for i in range(total):
+            print(f"-- coleta {i + 1}")
+            for linha in collect_cycle(engine):
+                print("•", linha)
+            if i < total - 1:
+                time.sleep(intervalo)
+    except KeyboardInterrupt:
+        print("\nColeta interrompida.")
+    except RuntimeError as e:
+        raise SystemExit(str(e))
+    imprimir_lista()
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(prog="python -m app.cli")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -55,7 +93,13 @@ def main() -> None:
     rp.add_argument("equipamento")
     cc = sub.add_parser("ciclo", help="avança ciclos de coleta simulados")
     cc.add_argument("-n", type=int, default=1, help="quantidade de ciclos (1 a 50)")
-    sub.add_parser("restaurar", help="volta tudo ao normal e apaga falhas e contadores")
+    co = sub.add_parser("coletar", help="coleta por ICMP (ping) e avança o ciclo")
+    co.add_argument("-n", type=int, default=1, help="quantidade de coletas (1 a 1000)")
+    co.add_argument("-i", "--intervalo", type=int, default=30, help="segundos entre coletas")
+    lb = sub.add_parser("lab", help="laboratório de ICMP: usa endereços 127.0.0.x e 192.0.2.x")
+    lb.add_argument("acao", choices=["preparar", "derrubar", "religar", "desfazer"])
+    lb.add_argument("equipamento", nargs="?")
+    sub.add_parser("restaurar", help="volta tudo ao normal e apaga falhas, contadores e histórico")
     sub.add_parser("incidentes", help="atualiza e lista os incidentes")
     h = sub.add_parser("historico", help="mostra a linha do tempo de um incidente")
     h.add_argument("numero", type=int)
@@ -65,6 +109,10 @@ def main() -> None:
     c.add_argument("--nome", required=True)
     c.add_argument("--perfil", required=True, choices=["noc", "tecnico", "gestor"])
     args = ap.parse_args()
+
+    if args.cmd == "criar-usuario":
+        criar_usuario(args)
+        return
 
     if args.cmd == "metricas":
         m = metricas(engine)
@@ -76,13 +124,17 @@ def main() -> None:
             print(f"  {p['code']}: {p['alertas']} alertas, {p['suprimidos']} suprimidos")
         return
 
-    if args.cmd == "criar-usuario":
-        criar_usuario(args)
-        return
-
     if args.cmd == "historico":
         for e in historico(engine, args.numero):
             print(f"{e.at:%H:%M:%S} [{e.author}] {e.description}")
+        return
+
+    if args.cmd == "lab":
+        comando_lab(args)
+        return
+
+    if args.cmd == "coletar":
+        comando_coletar(args)
         return
 
     if args.cmd in ("falha", "reparar"):
