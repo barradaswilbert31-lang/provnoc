@@ -1,4 +1,4 @@
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Engine
 
 from .correlation import correlate, descendants
@@ -104,3 +104,56 @@ def historico(engine: Engine, incident_id: int):
             text("SELECT at, author, description FROM incident_events "
                  "WHERE incident_id = :i ORDER BY id"),
             {"i": incident_id}).all()
+
+
+def vincular_alertas(engine: Engine) -> None:
+    """Liga cada alerta solto ao incidente ativo da sua causa raiz.
+
+    O alerta da própria causa raiz fica 'não suprimido'; os dos dependentes ficam suprimidos.
+    Alertas de incidentes unidos passam para o incidente que os absorveu.
+    """
+    rede = load_rede(engine)
+    ligar = text(
+        "UPDATE alerts SET incident_id = :i, suppressed = (d.name <> :root) "
+        "FROM devices d WHERE alerts.device_id = d.id AND alerts.incident_id IS NULL "
+        "AND d.name IN :n"
+    ).bindparams(bindparam("n", expanding=True))
+    mover = text(
+        "UPDATE alerts SET incident_id = i.merged_into_id, suppressed = true "
+        "FROM incidents i WHERE alerts.incident_id = i.id AND i.status = 'merged' "
+        "AND i.merged_into_id IS NOT NULL"
+    )
+    with engine.begin() as conn:
+        ativos = conn.execute(text(
+            "SELECT i.id, d.name AS root FROM incidents i JOIN devices d ON d.id = i.root_device_id "
+            f"WHERE i.status IN {ATIVOS}")).all()
+        for inc in ativos:
+            conn.execute(ligar, {"i": inc.id, "root": inc.root,
+                                 "n": [inc.root] + descendants(rede, inc.root)})
+        for _ in range(5):   # uniões em cadeia
+            if conn.execute(mover).rowcount == 0:
+                break
+
+
+def metricas(engine: Engine) -> dict:
+    """Compara o volume bruto de alertas com o de incidentes."""
+    with engine.connect() as conn:
+        t = conn.execute(text(
+            "SELECT count(*) AS total, count(incident_id) AS vinculados, "
+            "count(*) FILTER (WHERE suppressed) AS suprimidos FROM alerts")).one()
+        por = conn.execute(text(
+            "SELECT incident_id, count(*) AS alertas, "
+            "count(*) FILTER (WHERE suppressed) AS suprimidos FROM alerts "
+            "WHERE incident_id IS NOT NULL GROUP BY incident_id ORDER BY incident_id")).all()
+    incidentes = len(por)
+    reducao = round((t.vinculados - incidentes) * 100 / t.vinculados, 1) if t.vinculados else 0.0
+    return {
+        "alertas_brutos": t.total,
+        "alertas_em_incidentes": t.vinculados,
+        "alertas_suprimidos": t.suprimidos,
+        "alertas_sem_incidente": t.total - t.vinculados,
+        "incidentes": incidentes,
+        "reducao_percentual": reducao,
+        "por_incidente": [{"code": codigo(r.incident_id), "alertas": r.alertas,
+                           "suprimidos": r.suprimidos} for r in por],
+    }

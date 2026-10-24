@@ -2,7 +2,7 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Engine
 
 from .correlation import descendants
-from .incidents import sync_incidents
+from .incidents import sync_incidents, vincular_alertas
 from .repository import load_rede
 
 DOWN_AFTER = 3   # falhas consecutivas para declarar "fora do ar"
@@ -57,20 +57,24 @@ def streaks(engine: Engine) -> dict[str, int]:
 
 
 def run_cycle(engine: Engine, observacoes: dict[str, bool] | None = None) -> list[str]:
-    """Um ciclo de coleta: atualiza o estado de cada equipamento e sincroniza os incidentes.
+    """Um ciclo de coleta: grava as medições, atualiza o estado, gera alertas e sincroniza incidentes.
 
     observacoes: nome -> True se respondeu. Sem ela, usa a falha simulada (sim_fault).
     O coletor real vai passar as medições por aqui.
     """
     mudancas: list[str] = []
+    medicoes: list[dict] = []
+    alertas: list[dict] = []
     with engine.begin() as conn:
         linhas = conn.execute(text(
-            "SELECT name, status, fail_streak, ok_streak, sim_fault FROM devices ORDER BY name")).all()
+            "SELECT id, name, status, fail_streak, ok_streak, sim_fault "
+            "FROM devices ORDER BY name")).all()
         for r in linhas:
             if observacoes is not None and r.name in observacoes:
                 ok = observacoes[r.name]
             else:
                 ok = not r.sim_fault
+            medicoes.append({"d": str(r.id), "ok": ok})
             st, f, o = next_state(r.status, r.fail_streak, r.ok_streak, ok)
             if (st, f, o) == (r.status, r.fail_streak, r.ok_streak):
                 continue
@@ -79,7 +83,16 @@ def run_cycle(engine: Engine, observacoes: dict[str, bool] | None = None) -> lis
                                   "status_since = now() WHERE name = :n"),
                              {"s": st, "f": f, "o": o, "n": r.name})
                 mudancas.append(f"{r.name}: {r.status} → {st}")
+                if st == "down":
+                    alertas.append({"d": str(r.id)})
             else:
                 conn.execute(text("UPDATE devices SET fail_streak = :f, ok_streak = :o WHERE name = :n"),
                              {"f": f, "o": o, "n": r.name})
-    return mudancas + sync_incidents(engine)
+        if medicoes:
+            conn.execute(text("INSERT INTO measurements (device_id, ok) "
+                              "VALUES (CAST(:d AS uuid), :ok)"), medicoes)
+        if alertas:
+            conn.execute(text("INSERT INTO alerts (device_id) VALUES (CAST(:d AS uuid))"), alertas)
+    resumo = mudancas + sync_incidents(engine)
+    vincular_alertas(engine)
+    return resumo

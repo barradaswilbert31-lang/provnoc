@@ -29,9 +29,11 @@ def save_status(engine: Engine, rede: Rede) -> None:
 
 
 def restore_all(engine: Engine) -> None:
-    """Volta todos os equipamentos para 'up' e apaga contadores e falhas simuladas."""
+    """Volta todos os equipamentos para 'up' e apaga falhas, contadores, medições e alertas."""
     with engine.begin() as conn:
         conn.execute(text("UPDATE devices SET status = 'up', status_since = now() "
                           "WHERE status <> 'up'"))
         conn.execute(text("UPDATE devices SET fail_streak = 0, ok_streak = 0, sim_fault = false "
                           "WHERE fail_streak <> 0 OR ok_streak <> 0 OR sim_fault"))
+        conn.execute(text("DELETE FROM alerts"))
+        conn.execute(text("DELETE FROM measurements"))

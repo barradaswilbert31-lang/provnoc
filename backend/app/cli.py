@@ -9,7 +9,7 @@ from .auth import audit
 from .correlation import fail
 from .cycle import DOWN_AFTER, inject_fault, repair_fault, run_cycle
 from .db import engine
-from .incidents import codigo, historico, listar, sync_incidents
+from .incidents import codigo, historico, listar, metricas, sync_incidents
 from .repository import load_rede, restore_all, save_status
 from .security import hash_password
 
@@ -59,11 +59,22 @@ def main() -> None:
     sub.add_parser("incidentes", help="atualiza e lista os incidentes")
     h = sub.add_parser("historico", help="mostra a linha do tempo de um incidente")
     h.add_argument("numero", type=int)
+    sub.add_parser("metricas", help="compara alertas brutos com incidentes")
     c = sub.add_parser("criar-usuario", help="cria um usuário (a senha é pedida no terminal)")
     c.add_argument("username")
     c.add_argument("--nome", required=True)
     c.add_argument("--perfil", required=True, choices=["noc", "tecnico", "gestor"])
     args = ap.parse_args()
+
+    if args.cmd == "metricas":
+        m = metricas(engine)
+        print(f"Alertas (mudanças para fora do ar): {m['alertas_brutos']}")
+        print(f"  em incidentes: {m['alertas_em_incidentes']} "
+              f"({m['alertas_suprimidos']} suprimidos) · sem incidente: {m['alertas_sem_incidente']}")
+        print(f"Incidentes: {m['incidentes']} · redução de {m['reducao_percentual']}%")
+        for p in m["por_incidente"]:
+            print(f"  {p['code']}: {p['alertas']} alertas, {p['suprimidos']} suprimidos")
+        return
 
     if args.cmd == "criar-usuario":
         criar_usuario(args)
