@@ -20,6 +20,7 @@ from .incidents import _evento, codigo, historico, listar, metricas, sync_incide
 from .repository import load_rede, restore_all, save_status
 from .security import DUMMY_HASH, create_token, hash_password, verify_password
 from .cycle import DOWN_AFTER, inject_fault, repair_fault, run_cycle, streaks
+from .topology_import import ImportacaoInvalida, importar, previa
 
 # o Windows às vezes registra .js como texto puro, e o navegador então recusa o script
 mimetypes.add_type("application/javascript", ".js")
@@ -76,6 +77,10 @@ class NovoUsuario(BaseModel):
 class EditaUsuario(BaseModel):
     role: Literal["noc", "tecnico", "gestor"] | None = None
     active: bool | None = None
+
+
+class Importacao(BaseModel):
+    conteudo: str = Field(min_length=1, max_length=262144)
 
 
 def _lista() -> list[dict]:
@@ -377,6 +382,24 @@ def avancar_ciclo(request: Request, n: int = Query(1, ge=1, le=10),
         resumo += run_cycle(engine)
     audit("simulacao", user.username, None, f"{n} ciclo(s)", ip_de(request))
     return {"resumo": resumo, "incidentes": _lista()}
+
+
+    # ---------- importação de topologia (NOC e gestor) ----------
+@app.post("/topology/import/preview")
+def previa_importacao(body: Importacao, user: Usuario = Depends(exigir("noc", "gestor"))):
+    return previa(engine, body.conteudo)
+
+
+@app.post("/topology/import")
+def importar_topologia(body: Importacao, request: Request,
+                       user: Usuario = Depends(exigir("noc", "gestor"))):
+    try:
+        resumo = importar(engine, body.conteudo)
+    except ImportacaoInvalida:
+        raise HTTPException(422, "O arquivo tem erros. Analise de novo e corrija antes de confirmar.")
+    audit("topologia_importada", user.username, "csv",
+          f"{resumo['criados']} criados, {resumo['atualizados']} atualizados", ip_de(request))
+    return resumo
 
 
 # ---------- interface web (arquivos estáticos em backend/web) ----------
