@@ -17,7 +17,7 @@ const ESTADO_EQ = { up: "online", down: "fora do ar", unknown: "desconhecido" };
 
 const raiz = document.getElementById("app");
 const state = { token: sessionStorage.getItem("provnoc_token"), user: null,
-                filtro: "todos", alvo: "OLT-02" };
+                filtro: "todos", alvo: "OLT-02", csv: "", previa: null };
 
 // ---------- utilitários ----------
 function h(tag, props = {}, ...filhos) {
@@ -71,6 +71,7 @@ function sair() {
 
 function shell(titulo, subtitulo, acoes, conteudo, ativo) {
   const itens = [["dashboard", "Dashboard"], ["topologia", "Topologia"], ["incidentes", "Incidentes"]];
+  if (["noc", "gestor"].includes(state.user.role)) itens.push(["importar", "Importar topologia"]);
   if (state.user.role === "gestor") itens.push(["usuarios", "Usuários e perfis"]);
   return h("div", { class: "layout" },
     h("aside", { class: "side" },
@@ -368,6 +369,87 @@ async function telaUsuarios() {
   ], "usuarios");
 }
 
+const EXEMPLO = "nome;tipo;pai;ip;clientes\nOLT-04;olt;POP-B;127.0.0.14;\nCTO-13;cto;OLT-04;;80\nCTO-14;cto;OLT-04;;75\n";
+const ACAO = { criar: ["Criar", "ok"], atualizar: ["Atualizar", "info"],
+               igual: ["Sem mudança", "mute"], erro: ["Erro", "bad"] };
+
+function lerArquivo(arquivo) {
+  if (arquivo.size > 262144) { toast("O arquivo passa de 256 KB."); return; }
+  const aplicar = txt => { state.csv = txt; state.previa = null; desenhar(); };
+  const leitor = new FileReader();
+  leitor.onload = () => {
+    if (String(leitor.result).includes("\uFFFD")) {   // CSV salvo em ANSI pelo Excel: tenta de novo
+      const l2 = new FileReader();
+      l2.onload = () => aplicar(String(l2.result));
+      l2.readAsText(arquivo, "windows-1252");
+      return;
+    }
+    aplicar(String(leitor.result));
+  };
+  leitor.readAsText(arquivo, "utf-8");
+}
+
+function tabelaPrevia(p) {
+  return h("table", { class: "tabela" },
+    h("thead", {}, h("tr", {}, ["Linha", "Equipamento", "Ação", "Detalhes"].map(t => h("th", {}, t)))),
+    h("tbody", {}, p.linhas.map(l => h("tr", {},
+      h("td", {}, l.linha), h("td", {}, l.nome || "—"),
+      h("td", {}, chip(ACAO[l.acao][0], ACAO[l.acao][1])),
+      h("td", {},
+        l.mudancas.map(m => h("div", {}, m)),
+        l.erros.map(e => h("div", { class: "bad" }, e)),
+        l.avisos.map(a => h("div", { class: "warn" }, a)))))));
+}
+
+function telaImportar() {
+  const p = state.previa;
+  const area = h("textarea", { class: "csv", rows: "9", spellcheck: "false",
+    "aria-label": "Conteúdo do CSV", placeholder: "Cole o CSV aqui ou escolha um arquivo",
+    oninput: ev => {
+      state.csv = ev.target.value;
+      state.previa = null;
+      const b = document.getElementById("confirmar");
+      if (b) b.disabled = true;
+    } }, state.csv);
+  const arquivo = h("input", { type: "file", accept: ".csv,text/csv,text/plain", "aria-label": "Arquivo CSV",
+    onchange: ev => { if (ev.target.files[0]) lerArquivo(ev.target.files[0]); } });
+  const analisar = botao("Analisar", async () => {
+    if (!state.csv.trim()) { toast("Cole ou escolha um CSV primeiro."); return; }
+    try { state.previa = await api("/topology/import/preview", { method: "POST", json: { conteudo: state.csv } }); }
+    catch (e) { toast(e.message); }
+    desenhar();
+  });
+  const confirmar = h("button", { id: "confirmar", class: "btn primary", type: "button",
+    disabled: p && p.valido ? false : "",
+    onclick: async () => {
+      try {
+        const r = await api("/topology/import", { method: "POST", json: { conteudo: state.csv } });
+        toast(r.criados + " criado(s), " + r.atualizados + " atualizado(s).", "ok");
+        state.csv = "";
+        state.previa = null;
+        location.hash = "#/topologia";
+      } catch (e) { toast(e.message); state.previa = null; desenhar(); }
+    } }, "Confirmar importação");
+  const analise = p ? h("div", { class: "card rolagem" }, h("h3", {}, "2. Análise"),
+    h("div", { class: "chips" },
+      chip(p.resumo.criar + " a criar", "ok"), chip(p.resumo.atualizar + " a atualizar", "info"),
+      chip(p.resumo.igual + " sem mudança", "mute"),
+      p.resumo.erro ? chip(p.resumo.erro + " com erro", "bad") : null),
+    p.erros_globais.map(e => h("div", { class: "notice bad", role: "alert" }, e)),
+    p.linhas.length ? tabelaPrevia(p) : null,
+    h("p", { class: p.valido ? "ok" : "bad" },
+      p.valido ? "Tudo certo: confirme para gravar." : "Corrija os erros e analise de novo. Nada foi gravado.")) : null;
+  return shell("Importar topologia", "Cadastre equipamentos por CSV, com análise antes de gravar", [], [
+    h("div", { class: "card" }, h("h3", {}, "1. Arquivo"),
+      h("p", { class: "muted" }, "Colunas: nome, tipo, pai (obrigatórias); ip e clientes (opcionais). Separador vírgula ou ponto e vírgula. Tipos: router, pop, olt, cto, switch, radio. Clientes só em equipamentos sem filhos. Equipamentos que não estão no arquivo não são alterados."),
+      h("div", { class: "actions" }, arquivo,
+        botao("Usar exemplo", () => { state.csv = EXEMPLO; state.previa = null; desenhar(); }, "ghost")),
+      area,
+      h("div", { class: "actions" }, analisar, confirmar)),
+    analise,
+  ], "importar");
+}
+
 // ---------- roteamento ----------
 function telaPorRota(nome, arg) {
   switch (nome) {
@@ -375,6 +457,7 @@ function telaPorRota(nome, arg) {
     case "incidentes": return telaIncidentes();
     case "incidente": return telaIncidente(arg);
     case "usuarios": return state.user.role === "gestor" ? telaUsuarios() : telaDashboard();
+    case "importar": return ["noc", "gestor"].includes(state.user.role) ? telaImportar() : telaDashboard();
     default: return telaDashboard();
   }
 }
@@ -396,7 +479,7 @@ async function desenhar() {
 window.addEventListener("hashchange", desenhar);
 setInterval(() => {
   const digitando = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement && document.activeElement.tagName);
-  if (!state.token || document.hidden || digitando || location.hash.startsWith("#/usuarios")) return;
+  if (!state.token || document.hidden || digitando || location.hash.startsWith("#/usuarios") || location.hash.startsWith("#/importar")) return;
   desenhar();
 }, 10000);
 desenhar();

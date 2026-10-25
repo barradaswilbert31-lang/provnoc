@@ -100,3 +100,9 @@ input, select { background: var(--bg); color: var(--tx); border: 1px solid var(-
 .preench { display: block; height: 100%; }
 .preench.bad { background: var(--bad); }
 .preench.ok { background: var(--ok); }
+
+textarea { background: var(--bg); color: var(--tx); border: 1px solid var(--line);
+           border-radius: 8px; padding: 10px 12px; font: inherit; }
+.csv { width: 100%; margin: 12px 0; font-family: Consolas, "Courier New", monospace;
+       font-size: 13px; resize: vertical; }
+input[type="file"] { max-width: 100%; }
