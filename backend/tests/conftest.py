@@ -1,11 +1,18 @@
 import pytest
 from sqlalchemy import text
 
+from app.config import settings
 from app.db import engine
 from app.security import create_token, hash_password
 
 SENHA_TESTE = "senha-de-teste-123"
 _HASH = hash_password(SENHA_TESTE)  # calculado uma vez só, para os testes ficarem rápidos
+
+
+@pytest.fixture(autouse=True)
+def sem_snmp_por_padrao(monkeypatch):
+    """O .env do desenvolvedor pode ter SNMP ligado; os testes decidem por conta própria."""
+    monkeypatch.setattr(settings, "snmp_community", None)
 
 
 def _apagar() -> None:

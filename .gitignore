@@ -225,3 +225,5 @@ node_modules/
 *.log
 .vscode/settings.json
 ~$*.docx
+
+backend/.snmpsim.json

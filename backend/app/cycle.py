@@ -56,15 +56,18 @@ def streaks(engine: Engine) -> dict[str, int]:
                 for r in conn.execute(text("SELECT name, fail_streak FROM devices"))}
 
 
-def run_cycle(engine: Engine, observacoes: dict[str, bool] | None = None) -> list[str]:
+def run_cycle(engine: Engine, observacoes: dict[str, bool] | None = None,
+              amostras: dict[str, dict] | None = None) -> list[str]:
     """Um ciclo de coleta: grava as medições, atualiza o estado, gera alertas e sincroniza incidentes.
 
     observacoes: nome -> True se respondeu. Sem ela, usa a falha simulada (sim_fault).
-    O coletor real vai passar as medições por aqui.
+    amostras: nome -> {rtt_ms, uptime_s, if_status} lidos por SNMP (opcional).
+    O coletor real passa as medições por aqui.
     """
     mudancas: list[str] = []
     medicoes: list[dict] = []
     alertas: list[dict] = []
+    amostras = amostras or {}
     with engine.begin() as conn:
         linhas = conn.execute(text(
             "SELECT id, name, status, fail_streak, ok_streak, sim_fault "
@@ -74,7 +77,9 @@ def run_cycle(engine: Engine, observacoes: dict[str, bool] | None = None) -> lis
                 ok = observacoes[r.name]
             else:
                 ok = not r.sim_fault
-            medicoes.append({"d": str(r.id), "ok": ok})
+            a = amostras.get(r.name, {})
+            medicoes.append({"d": str(r.id), "ok": ok, "rtt": a.get("rtt_ms"),
+                             "up": a.get("uptime_s"), "ifs": a.get("if_status")})
             st, f, o = next_state(r.status, r.fail_streak, r.ok_streak, ok)
             if (st, f, o) == (r.status, r.fail_streak, r.ok_streak):
                 continue
@@ -89,8 +94,8 @@ def run_cycle(engine: Engine, observacoes: dict[str, bool] | None = None) -> lis
                 conn.execute(text("UPDATE devices SET fail_streak = :f, ok_streak = :o WHERE name = :n"),
                              {"f": f, "o": o, "n": r.name})
         if medicoes:
-            conn.execute(text("INSERT INTO measurements (device_id, ok) "
-                              "VALUES (CAST(:d AS uuid), :ok)"), medicoes)
+            conn.execute(text("INSERT INTO measurements (device_id, ok, rtt_ms, uptime_s, if_status) "
+                              "VALUES (CAST(:d AS uuid), :ok, :rtt, :up, :ifs)"), medicoes)
         if alertas:
             conn.execute(text("INSERT INTO alerts (device_id) VALUES (CAST(:d AS uuid))"), alertas)
     resumo = mudancas + sync_incidents(engine)

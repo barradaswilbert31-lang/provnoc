@@ -156,11 +156,23 @@ def me(user: Usuario = Depends(usuario_atual)):
 
 
 # ---------- topologia e incidentes ----------
+def _ultimas_medicoes() -> dict[str, dict]:
+    with engine.connect() as conn:
+        rows = conn.execute(text(
+            "SELECT DISTINCT ON (m.device_id) d.name, m.rtt_ms, m.uptime_s, m.if_status "
+            "FROM measurements m JOIN devices d ON d.id = m.device_id "
+            "ORDER BY m.device_id, m.at DESC, m.id DESC")).all()
+    return {r.name: {"rtt_ms": float(r.rtt_ms) if r.rtt_ms is not None else None,
+                     "uptime_s": r.uptime_s, "if_status": r.if_status} for r in rows}
+
+
 @app.get("/topology")
 def topology(user: Usuario = Depends(usuario_atual)):
     rede = load_rede(engine)
     raizes = set(root_causes(rede))
     falhas = streaks(engine)
+    ultimas = _ultimas_medicoes()
+    vazio = {"rtt_ms": None, "uptime_s": None, "if_status": None}
     resposta = []
     for n in sorted(rede.values(), key=lambda x: x.name):
         total = sum(rede[x].clients for x in [n.name] + descendants(rede, n.name))
@@ -170,8 +182,23 @@ def topology(user: Usuario = Depends(usuario_atual)):
         resposta.append({"name": n.name, "type": n.type, "parent": n.parent,
                          "status": n.status, "role": papel,
                          "clients": n.clients, "clients_total": total,
-                         "fail_streak": falhas.get(n.name, 0), "down_after": DOWN_AFTER})
+                         "fail_streak": falhas.get(n.name, 0), "down_after": DOWN_AFTER,
+                         **ultimas.get(n.name, vazio)})
     return resposta
+
+
+@app.get("/devices/{nome}/measurements")
+def medicoes_do_equipamento(nome: str, limit: int = Query(60, ge=1, le=500),
+                            user: Usuario = Depends(usuario_atual)):
+    with engine.connect() as conn:
+        if conn.execute(text("SELECT 1 FROM devices WHERE name = :n"), {"n": nome}).first() is None:
+            raise HTTPException(404, "Equipamento não encontrado")
+        linhas = conn.execute(text(
+            "SELECT at, ok, rtt_ms, uptime_s, if_status FROM measurements "
+            "WHERE device_id = (SELECT id FROM devices WHERE name = :n) "
+            "ORDER BY at DESC, id DESC LIMIT :lim"), {"n": nome, "lim": limit}).all()
+    return [{"at": r.at, "ok": r.ok, "rtt_ms": float(r.rtt_ms) if r.rtt_ms is not None else None,
+             "uptime_s": r.uptime_s, "if_status": r.if_status} for r in reversed(linhas)]
 
 
 @app.get("/metrics/correlation")

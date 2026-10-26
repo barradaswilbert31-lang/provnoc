@@ -7,7 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from .auth import audit
-from .collector import collect_cycle
+from .collector import collect_cycle, snmp_padrao
 from .config import settings
 from .correlation import fail
 from .cycle import DOWN_AFTER, inject_fault, repair_fault, run_cycle
@@ -16,6 +16,11 @@ from .incidents import codigo, historico, listar, metricas, sync_incidents
 from .lab import derrubar, desfazer, preparar, religar
 from .repository import load_rede, restore_all, save_status
 from .security import hash_password
+from .snmpsim import definir_interface
+
+IF_STATUS = {1: "up", 2: "down", 3: "testing", 4: "unknown", 5: "dormant",
+             6: "notPresent", 7: "lowerLayerDown"}
+ACOES_LAB = ["preparar", "derrubar", "religar", "desfazer", "interface-cair", "interface-subir"]
 
 
 def imprimir_lista() -> None:
@@ -59,6 +64,12 @@ def comando_lab(args) -> None:
         else:
             if not args.equipamento:
                 raise SystemExit(f"Informe o equipamento. Exemplo: lab {args.acao} OLT-02")
+            if args.acao in ("interface-cair", "interface-subir"):
+                definir_interface(args.equipamento, 2 if args.acao == "interface-cair" else None)
+                print(f"Interface de {args.equipamento}: "
+                      + ("caída (ifOperStatus = 2)" if args.acao == "interface-cair" else "normal (1)")
+                      + ". O agente simulado lê isso a cada consulta.")
+                return
             n = (derrubar if args.acao == "derrubar" else religar)(engine, args.equipamento)
     except ValueError as e:
         raise SystemExit(str(e))
@@ -82,6 +93,30 @@ def comando_coletar(args) -> None:
     imprimir_lista()
 
 
+def comando_snmp(args) -> None:
+    if not settings.snmp_community:
+        raise SystemExit("Defina SNMP_COMMUNITY (e SNMP_PORT) no .env.")
+    with engine.connect() as conn:
+        r = conn.execute(text("SELECT host(ip) AS ip, snmp_if_index AS idx FROM devices WHERE name = :n"),
+                         {"n": args.equipamento}).one_or_none()
+    if r is None:
+        raise SystemExit(f"'{args.equipamento}' não existe.")
+    if not r.ip:
+        raise SystemExit(f"'{args.equipamento}' não tem IP (equipamento passivo).")
+    a = snmp_padrao(r.ip, r.idx)
+    if a is None:
+        raise SystemExit(f"Sem resposta SNMP de {r.ip}:{settings.snmp_port}. "
+                         "Confira a comunidade, a porta e se o agente está ligado (python -m app.snmpsim).")
+    print(f"{args.equipamento} ({r.ip}:{settings.snmp_port})")
+    print(f"  tempo de resposta SNMP: {a['rtt_ms']} ms")
+    if a["uptime_s"] is not None:
+        d, resto = divmod(a["uptime_s"], 86400)
+        h, resto = divmod(resto, 3600)
+        print(f"  uptime: {d} d {h} h {resto // 60} min")
+    if r.idx:
+        print(f"  interface {r.idx}: {IF_STATUS.get(a['if_status'], a['if_status'])}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(prog="python -m app.cli")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -93,11 +128,13 @@ def main() -> None:
     rp.add_argument("equipamento")
     cc = sub.add_parser("ciclo", help="avança ciclos de coleta simulados")
     cc.add_argument("-n", type=int, default=1, help="quantidade de ciclos (1 a 50)")
-    co = sub.add_parser("coletar", help="coleta por ICMP (ping) e avança o ciclo")
+    co = sub.add_parser("coletar", help="coleta por ICMP e SNMP e avança o ciclo")
     co.add_argument("-n", type=int, default=1, help="quantidade de coletas (1 a 1000)")
     co.add_argument("-i", "--intervalo", type=int, default=30, help="segundos entre coletas")
-    lb = sub.add_parser("lab", help="laboratório de ICMP: usa endereços 127.0.0.x e 192.0.2.x")
-    lb.add_argument("acao", choices=["preparar", "derrubar", "religar", "desfazer"])
+    sn = sub.add_parser("snmp", help="consulta SNMP de um equipamento (diagnóstico)")
+    sn.add_argument("equipamento")
+    lb = sub.add_parser("lab", help="laboratório: endereços 127.0.0.x e 192.0.2.x, interfaces simuladas")
+    lb.add_argument("acao", choices=ACOES_LAB)
     lb.add_argument("equipamento", nargs="?")
     sub.add_parser("restaurar", help="volta tudo ao normal e apaga falhas, contadores e histórico")
     sub.add_parser("incidentes", help="atualiza e lista os incidentes")
@@ -135,6 +172,10 @@ def main() -> None:
 
     if args.cmd == "coletar":
         comando_coletar(args)
+        return
+
+    if args.cmd == "snmp":
+        comando_snmp(args)
         return
 
     if args.cmd in ("falha", "reparar"):

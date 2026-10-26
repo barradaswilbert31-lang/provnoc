@@ -171,6 +171,9 @@ async function telaDashboard() {
   ], "dashboard");
 }
 
+const IF_ROTULO = { 2: "interface caída", 3: "interface em teste", 5: "interface dormente",
+                    6: "interface ausente", 7: "camada inferior caída" };
+
 function noArvore(n, filhos) {
   const kids = filhos[n.name] || [];
   const suspeito = n.status === "up" && n.fail_streak > 0;
@@ -179,6 +182,9 @@ function noArvore(n, filhos) {
     h("strong", {}, n.name),
     h("span", { class: "muted" }, TIPOS[n.type] || n.type),
     h("span", {}, n.clients_total + " clientes"),
+    n.rtt_ms != null ? h("span", { class: "muted" }, "SNMP " + n.rtt_ms.toFixed(1) + " ms") : null,
+    n.if_status != null && n.if_status !== 1
+      ? h("em", { class: "warn" }, IF_ROTULO[n.if_status] || "interface " + n.if_status) : null,
     n.role ? h("em", {}, n.role === "causa_raiz" ? "causa raiz" : "suprimido") : null,
     suspeito ? h("em", {}, "falha " + n.fail_streak + "/" + n.down_after) : null);
   if (!kids.length) return caixa;
