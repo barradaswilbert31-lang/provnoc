@@ -2,12 +2,14 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
     DateTime,
     Float,
     ForeignKey,
     Index,
     Integer,
+    SmallInteger,
     String,
     Text,
     func,
@@ -30,10 +32,10 @@ class Device(Base):
     clients: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     status: Mapped[str] = mapped_column(String(10), default="up", server_default="up")
     status_since: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-
     fail_streak: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     ok_streak: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     sim_fault: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
+    snmp_if_index: Mapped[int | None] = mapped_column(Integer)   # interface cujo estado o SNMP lê
 
     __table_args__ = (
         CheckConstraint("type IN ('router','pop','olt','cto','switch','radio')", name="ck_devices_type"),
@@ -115,7 +117,9 @@ class Measurement(Base):
     device_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"))
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     ok: Mapped[bool]
-    rtt_ms: Mapped[float | None] = mapped_column(Float)  # o coletor preencherá
+    rtt_ms: Mapped[float | None] = mapped_column(Float)  # tempo de resposta do SNMP
+    uptime_s: Mapped[int | None] = mapped_column(BigInteger)
+    if_status: Mapped[int | None] = mapped_column(SmallInteger)  # ifOperStatus: 1 = up, 2 = down
 
     __table_args__ = (Index("ix_measurements_device_at", "device_id", "at"),)
 
