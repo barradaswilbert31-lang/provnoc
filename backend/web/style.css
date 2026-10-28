@@ -106,3 +106,14 @@ textarea { background: var(--bg); color: var(--tx); border: 1px solid var(--line
 .csv { width: 100%; margin: 12px 0; font-family: Consolas, "Courier New", monospace;
        font-size: 13px; resize: vertical; }
 input[type="file"] { max-width: 100%; }
+
+.node a { color: inherit; font-weight: 700; text-decoration: none; }
+.node a:hover { text-decoration: underline; }
+a.chip { text-decoration: none; }
+.ponto.mu { background: var(--mu); }
+.grafico { width: 100%; height: 150px; background: var(--bg); border-radius: 8px; display: block; margin-top: 12px; }
+.b-ok { fill: var(--ok); } .b-bad { fill: var(--bad); } .b-mu { fill: var(--mu); }
+.faixa { display: flex; gap: 2px; flex-wrap: wrap; margin-top: 8px; }
+.q { display: block; width: 8px; height: 18px; border-radius: 2px; background: var(--line); }
+.q.ok { background: var(--ok); } .q.bad { background: var(--bad); } .q.mu { background: var(--line); }
+.legenda-g { display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; color: var(--mu); margin-top: 8px; }
