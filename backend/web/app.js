@@ -456,6 +456,133 @@ function telaImportar() {
   ], "importar");
 }
 
+const IF_TEXTO = { 1: "no ar", 2: "caída", 3: "em teste", 4: "desconhecida", 5: "dormente",
+                   6: "ausente", 7: "camada inferior caída" };
+const ESTADO_TEXTO = { up: "No ar", down: "Fora do ar", unknown: "Desconhecido" };
+const ESTADO_COR = { up: "ok", down: "bad", unknown: "mute" };
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function svg(tag, attrs = {}, ...filhos) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+  for (const f of filhos.flat()) {
+    if (f == null || f === false) continue;
+    el.append(f instanceof Node ? f : document.createTextNode(String(f)));
+  }
+  return el;
+}
+
+const hora = iso => new Date(iso).toLocaleTimeString("pt-BR");
+const ligacao = nome => "#/equipamento/" + encodeURIComponent(nome);
+
+function duracao(seg) {
+  const d = Math.floor(seg / 86400), hh = Math.floor((seg % 86400) / 3600), mm = Math.floor((seg % 3600) / 60);
+  return d + " d " + hh + " h " + mm + " min";
+}
+
+function graficoLatencia(med) {
+  const L = 560, A = 150, n = Math.max(med.length, 1), larg = L / n;
+  const valores = med.map(m => m.rtt_ms).filter(v => v != null);
+  const maximo = Math.max(10, ...valores) * 1.15;
+  const barras = med.map((m, i) => {
+    const x = i * larg + 1, w = Math.max(1, larg - 2);
+    if (!m.ok) {
+      return svg("rect", { x, y: A - 12, width: w, height: 12, class: "b-bad" },
+        svg("title", {}, hora(m.at) + ": sem resposta"));
+    }
+    if (m.rtt_ms == null) {
+      return svg("rect", { x, y: A - 6, width: w, height: 6, class: "b-mu" },
+        svg("title", {}, hora(m.at) + ": respondeu ao ping, sem leitura SNMP"));
+    }
+    const alt = Math.max(2, (m.rtt_ms / maximo) * (A - 14));
+    return svg("rect", { x, y: A - alt, width: w, height: alt, class: "b-ok" },
+      svg("title", {}, hora(m.at) + ": " + m.rtt_ms.toFixed(1) + " ms"));
+  });
+  return svg("svg", { viewBox: "0 0 " + L + " " + A, class: "grafico", role: "img",
+                      "aria-label": "Tempo de resposta do SNMP nas últimas medições" }, barras);
+}
+
+function faixaInterface(med) {
+  return h("div", { class: "faixa", role: "img", "aria-label": "Estado da interface monitorada nas últimas medições" },
+    med.map(m => h("i", { class: "q " + (m.if_status == null ? "mu" : m.if_status === 1 ? "ok" : "bad"),
+      title: hora(m.at) + ": " + (m.if_status == null ? "sem leitura" : (IF_TEXTO[m.if_status] || m.if_status)) })));
+}
+
+async function telaEquipamento(arg) {
+  let nome = "";
+  try { nome = decodeURIComponent(arg || ""); } catch { nome = ""; }
+  if (!nome) return telaDashboard();
+  const voltar = h("a", { class: "btn ghost", href: "#/topologia" }, "← Topologia");
+  let d, med;
+  try {
+    [d, med] = await Promise.all([
+      api("/devices/" + encodeURIComponent(nome)),
+      api("/devices/" + encodeURIComponent(nome) + "/measurements?limit=60")]);
+  } catch (e) {
+    if (!state.token) throw e;
+    return shell("Equipamento", "", [voltar], h("div", { class: "card" },
+      h("div", { class: "notice bad", role: "alert" }, e.message),
+      h("p", {}, h("a", { href: "#/topologia" }, "← Voltar para a topologia"))), "topologia");
+  }
+  const ult = d.last || {};
+  const rtts = med.map(m => m.rtt_ms).filter(v => v != null);
+  const resumo = rtts.length
+    ? "Última: " + rtts[rtts.length - 1].toFixed(1) + " ms · média: "
+      + (rtts.reduce((a, b) => a + b, 0) / rtts.length).toFixed(1) + " ms · máxima: "
+      + Math.max(...rtts).toFixed(1) + " ms"
+    : "Sem leituras SNMP nas medições recentes.";
+  const semResposta = med.filter(m => !m.ok).length;
+  let anterior = null, reinicioEm = null;          // última leitura de uptime já vista
+  for (const m of med) {
+    if (m.uptime_s == null) continue;
+    if (anterior != null && m.uptime_s < anterior) reinicioEm = m.at;
+    anterior = m.uptime_s;
+  }
+  const info = linhas => h("dl", { class: "info" }, linhas.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
+  const textoIp = d.ip ? d.ip : (state.user.role === "tecnico" ? "restrito ao NOC e ao gestor" : "sem endereço (passivo)");
+  const ident = h("div", { class: "card" }, h("h3", {}, "Identificação"), info([
+    ["Tipo", TIPOS[d.type] || d.type],
+    ["Estado", [chip(ESTADO_TEXTO[d.status] || d.status, ESTADO_COR[d.status] || "mute"),
+                " desde " + quando(d.status_since)]],
+    ["Endereço IP", textoIp],
+    ["Clientes", d.clients + " próprios · " + d.clients_total + " no ramo"],
+    ["Uptime", ult.uptime_s != null ? duracao(ult.uptime_s) : "sem leitura SNMP"],
+    ["Interface lida", d.snmp_if_index
+      ? "ifIndex " + d.snmp_if_index + (ult.if_status != null ? ": " + (IF_TEXTO[ult.if_status] || ult.if_status) : "")
+      : "não configurada"],
+    d.status === "up" && d.fail_streak > 0 ? ["Falhas em confirmação", d.fail_streak + " de " + d.down_after] : null,
+  ].filter(Boolean)));
+  const filhos = d.children.length
+    ? d.children.map(c => h("a", { class: "chip " + (ESTADO_COR[c.status] || "mute"), href: ligacao(c.name) },
+        c.name + (c.clients ? " · " + c.clients + " cl." : "")))
+    : [h("span", { class: "muted" }, "Nenhum (equipamento folha)")];
+  const hier = h("div", { class: "card" }, h("h3", {}, "Hierarquia"),
+    info([["Pai", d.parent ? h("a", { href: ligacao(d.parent) }, d.parent) : "— (raiz da rede)"]]),
+    h("p", { class: "muted" }, "Filhos diretos (" + d.children.length + ")"),
+    h("div", { class: "chips" }, filhos),
+    d.incident ? h("p", {}, "Incidente ativo: ", h("a", { href: "#/incidente/" + d.incident.id },
+      d.incident.code + " · " + d.incident.priority)) : null);
+  const corpo = [];
+  if (med.length) {
+    corpo.push(graficoLatencia(med),
+      h("div", { class: "legenda-g" },
+        h("span", {}, h("i", { class: "ponto ok" }), "tempo de resposta"),
+        h("span", {}, h("i", { class: "ponto mu" }), "respondeu só ao ping"),
+        h("span", {}, h("i", { class: "ponto bad" }), "sem resposta (" + semResposta + ")")),
+      h("p", { class: "muted" }, resumo));
+    if (d.snmp_if_index) corpo.push(h("h3", {}, "Interface " + d.snmp_if_index), faixaInterface(med));
+    if (reinicioEm) corpo.push(h("p", { class: "warn" }, "O uptime diminuiu às " + hora(reinicioEm)
+      + ": o equipamento reiniciou (ou o contador deu a volta)."));
+  } else {
+    corpo.push(h("p", { class: "muted" }, "Ainda não há medições. Rode o coletor (python -m app.cli coletar) ou avance os ciclos."));
+  }
+  const metricas = h("div", { class: "card" },
+    h("h3", {}, "Tempo de resposta do SNMP · " + med.length + " medições mais recentes"), corpo);
+  return shell(d.name, (TIPOS[d.type] || d.type) + " · " + (ESTADO_TEXTO[d.status] || d.status),
+    [voltar, d.incident ? h("a", { class: "btn primary", href: "#/incidente/" + d.incident.id }, "Ver " + d.incident.code) : null],
+    [h("div", { class: "grid cols" }, ident, hier), metricas], "topologia");
+}
+
 // ---------- roteamento ----------
 function telaPorRota(nome, arg) {
   switch (nome) {
@@ -464,6 +591,7 @@ function telaPorRota(nome, arg) {
     case "incidente": return telaIncidente(arg);
     case "usuarios": return state.user.role === "gestor" ? telaUsuarios() : telaDashboard();
     case "importar": return ["noc", "gestor"].includes(state.user.role) ? telaImportar() : telaDashboard();
+    case "equipamento": return telaEquipamento(arg);
     default: return telaDashboard();
   }
 }

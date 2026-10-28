@@ -201,6 +201,49 @@ def medicoes_do_equipamento(nome: str, limit: int = Query(60, ge=1, le=500),
              "uptime_s": r.uptime_s, "if_status": r.if_status} for r in reversed(linhas)]
 
 
+@app.get("/devices/{nome}")
+def detalhe_equipamento(nome: str, user: Usuario = Depends(usuario_atual)):
+    with engine.connect() as conn:
+        d = conn.execute(text(
+            "SELECT d.name, d.type, host(d.ip) AS ip, d.status, d.status_since, d.clients, "
+            "d.snmp_if_index, d.fail_streak, p.name AS parent "
+            "FROM devices d LEFT JOIN devices p ON p.id = d.parent_id WHERE d.name = :n"),
+            {"n": nome}).one_or_none()
+        if d is None:
+            raise HTTPException(404, "Equipamento não encontrado")
+        filhos = conn.execute(text(
+            "SELECT c.name, c.type, c.status, c.clients FROM devices c "
+            "WHERE c.parent_id = (SELECT id FROM devices WHERE name = :n) ORDER BY c.name"),
+            {"n": nome}).all()
+        inc = conn.execute(text(
+            "SELECT i.id, i.status, i.priority, i.assigned_to FROM incidents i "
+            "WHERE i.root_device_id = (SELECT id FROM devices WHERE name = :n) "
+            "AND i.status IN ('open','in_progress','waiting') ORDER BY i.id DESC LIMIT 1"),
+            {"n": nome}).one_or_none()
+        ultima = conn.execute(text(
+            "SELECT rtt_ms, uptime_s, if_status FROM measurements "
+            "WHERE device_id = (SELECT id FROM devices WHERE name = :n) "
+            "ORDER BY at DESC, id DESC LIMIT 1"), {"n": nome}).one_or_none()
+    rede = load_rede(engine)
+    total = sum(rede[x].clients for x in [nome] + descendants(rede, nome))
+    incidente = None
+    if inc is not None and _visivel(user, inc.assigned_to):
+        incidente = {"id": inc.id, "code": codigo(inc.id), "status": inc.status, "priority": inc.priority}
+    return {
+        "name": d.name, "type": d.type, "status": d.status, "status_since": d.status_since,
+        # o endereço de gerência fica restrito ao NOC e ao gestor
+        "ip": d.ip if user.role != "tecnico" else None,
+        "clients": d.clients, "clients_total": total, "snmp_if_index": d.snmp_if_index,
+        "fail_streak": d.fail_streak, "down_after": DOWN_AFTER, "parent": d.parent,
+        "children": [{"name": f.name, "type": f.type, "status": f.status, "clients": f.clients}
+                     for f in filhos],
+        "incident": incidente,
+        "last": {"rtt_ms": float(ultima.rtt_ms) if ultima and ultima.rtt_ms is not None else None,
+                 "uptime_s": ultima.uptime_s if ultima else None,
+                 "if_status": ultima.if_status if ultima else None},
+    }
+
+
 @app.get("/metrics/correlation")
 def metricas_correlacao(user: Usuario = Depends(exigir("noc", "gestor"))):
     return metricas(engine)
