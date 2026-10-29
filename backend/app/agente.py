@@ -1,0 +1,167 @@
+"""Agente coletor remoto: mede a rede do provedor e envia os lotes à plataforma por HTTPS.
+
+Roda dentro da rede do provedor e só abre conexões de saída. Não usa o banco nem o .env
+da plataforma; a configuração vem de variáveis de ambiente (ou de um arquivo --env):
+
+    PROVNOC_URL              endereço da plataforma (https://...)
+    PROVNOC_COLLECTOR_TOKEN  token gerado em POST /collectors/register
+    PROVNOC_CA_FILE          opcional: certificado da plataforma, se for autoassinado
+    SNMP_COMMUNITY, SNMP_PORT, SNMP_TIMEOUT   opcionais: SNMP desligado sem comunidade
+
+Uso: python -m app.agente [--env agente.env] [-n 3]
+"""
+import argparse
+import json
+import os
+import ssl
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable
+from urllib.parse import urlsplit
+
+from .sondas import Pinger, amostra_snmp, comunidade_valida, ping, sondar
+
+LOCAIS = {"localhost", "127.0.0.1", "::1"}
+INTERVALO_MIN, INTERVALO_MAX = 10, 3600
+MAX_RESPOSTA = 1_000_000   # bytes
+
+
+class NaoAutorizado(Exception):
+    """Token inválido ou revogado: não adianta tentar de novo."""
+
+
+class ErroDeRede(Exception):
+    """Falha passageira (rede, servidor fora, resposta inválida): tenta no próximo ciclo."""
+
+
+def validar_url(url: str) -> str:
+    """Só HTTPS. HTTP é aceito apenas para a própria máquina (laboratório)."""
+    p = urlsplit(url.strip())
+    if p.username or p.password:
+        raise ValueError("PROVNOC_URL não pode conter usuário ou senha")
+    if p.scheme == "https" and p.hostname:
+        return url.strip().rstrip("/")
+    if p.scheme == "http" and p.hostname in LOCAIS:
+        return url.strip().rstrip("/")
+    raise ValueError("PROVNOC_URL precisa usar https:// (http:// só para localhost, em laboratório)")
+
+
+class Cliente:
+    """Fala com a plataforma. Verifica o certificado sempre; aceita um certificado próprio via cafile."""
+
+    def __init__(self, url: str, token: str, cafile: str | None = None, timeout: float = 10):
+        self.url = validar_url(url)
+        if not token.startswith("pnc_"):
+            raise ValueError("PROVNOC_COLLECTOR_TOKEN ausente ou em formato inválido")
+        self._token = token
+        self.timeout = timeout
+        self._ctx = ssl.create_default_context(cafile=cafile) if self.url.startswith("https") else None
+
+    def _pedir(self, metodo: str, caminho: str, corpo: dict | None = None) -> dict:
+        dados = json.dumps(corpo, default=str).encode() if corpo is not None else None
+        req = urllib.request.Request(self.url + caminho, data=dados, method=metodo, headers={
+            "Authorization": f"Bearer {self._token}", "Content-Type": "application/json",
+            "User-Agent": "provnoc-agente/1"})
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout, context=self._ctx) as r:
+                return json.loads(r.read(MAX_RESPOSTA))
+        except urllib.error.HTTPError as e:
+            if e.code == 401:
+                raise NaoAutorizado("a plataforma recusou o token (inválido ou revogado)")
+            detalhe = e.read(2000).decode(errors="replace")
+            raise ErroDeRede(f"HTTP {e.code}: {detalhe}")
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
+            raise ErroDeRede(str(getattr(e, "reason", e)))
+
+    def get(self, caminho: str) -> dict:
+        return self._pedir("GET", caminho)
+
+    def post(self, caminho: str, corpo: dict) -> dict:
+        return self._pedir("POST", caminho, corpo)
+
+
+def montar_lote(alvos: list[dict], resultados: list[tuple[bool, dict | None]]) -> dict:
+    itens = []
+    for a, (icmp, amostra) in zip(alvos, resultados):
+        snmp = {"ok": True, **amostra} if amostra else {"ok": False}
+        itens.append({"device": a["name"], "icmp": {"ok": icmp}, "snmp": snmp})
+    return {"sent_at": datetime.now(timezone.utc).isoformat(), "items": itens}
+
+
+def rodar(cliente, pinger: Pinger = ping, getter: Callable | None = None, n: int | None = None,
+          parar: threading.Event | None = None, saida=print) -> int:
+    """Laço do agente. Devolve 0 ao terminar os n ciclos, 2 se o token foi recusado."""
+    parar = parar or threading.Event()
+    feitos = 0
+    while not parar.is_set() and (n is None or feitos < n):
+        inicio = time.monotonic()
+        intervalo = 60
+        try:
+            cfg = cliente.get("/collectors/config")
+            intervalo = max(INTERVALO_MIN, min(int(cfg.get("intervalo", 60)), INTERVALO_MAX))
+            alvos = [a for a in cfg.get("alvos", []) if a.get("ip")]
+            resultados = sondar(alvos, pinger, getter)
+            resp = cliente.post("/collectors/ingest", montar_lote(alvos, resultados))
+            responderam = sum(1 for icmp, am in resultados if icmp or am)
+            saida(f"lote enviado: {responderam}/{len(alvos)} responderam")
+            for linha in resp.get("mudancas", []):
+                saida(f"  • {linha}")
+            if resp.get("ignorados"):
+                saida(f"  ignorados pela plataforma: {', '.join(resp['ignorados'])}")
+        except NaoAutorizado as e:
+            saida(f"parando: {e}")
+            return 2
+        except ErroDeRede as e:
+            saida(f"falha ao falar com a plataforma: {e} (nova tentativa no próximo ciclo)")
+        feitos += 1
+        if n is None or feitos < n:
+            parar.wait(max(0.0, intervalo - (time.monotonic() - inicio)))
+    return 0
+
+
+def _ler_env(caminho: str) -> None:
+    """Lê KEY=VALUE de um arquivo sem sobrescrever o que já está no ambiente."""
+    for linha in Path(caminho).read_text(encoding="utf-8").splitlines():
+        linha = linha.strip()
+        if linha and not linha.startswith("#") and "=" in linha:
+            k, v = linha.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip())
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m app.agente", description=__doc__.split("\n")[0])
+    ap.add_argument("--env", help="arquivo com as variáveis do agente")
+    ap.add_argument("-n", type=int, help="quantidade de ciclos (sem -n, roda até Ctrl+C)")
+    args = ap.parse_args(argv)
+    for fluxo in (sys.stdout, sys.stderr):
+        # rodando como serviço, a saída vai para arquivo na codificação do Windows; um "•" não
+        # pode derrubar o agente
+        if hasattr(fluxo, "reconfigure"):
+            fluxo.reconfigure(errors="replace")
+    if args.env:
+        _ler_env(args.env)
+    try:
+        cliente = Cliente(os.environ.get("PROVNOC_URL", ""), os.environ.get("PROVNOC_COLLECTOR_TOKEN", ""),
+                          os.environ.get("PROVNOC_CA_FILE") or None)
+        comunidade = comunidade_valida(os.environ.get("SNMP_COMMUNITY"))
+        porta = int(os.environ.get("SNMP_PORT", "161"))
+        timeout = float(os.environ.get("SNMP_TIMEOUT", "1.0"))
+    except (ValueError, OSError, ssl.SSLError) as e:
+        print(f"configuração inválida: {e}", file=sys.stderr)
+        return 1
+    getter = (lambda ip, idx: amostra_snmp(ip, idx, comunidade, porta, timeout)) if comunidade else None
+    print(f"agente ligado: {cliente.url} (SNMP {'ligado' if getter else 'desligado'})")
+    try:
+        return rodar(cliente, getter=getter, n=args.n)
+    except KeyboardInterrupt:
+        print("\nagente parado.")
+        return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

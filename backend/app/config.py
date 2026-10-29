@@ -1,6 +1,8 @@
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from .sondas import comunidade_valida
+
 
 class Settings(BaseSettings):
     database_url: str
@@ -19,12 +21,7 @@ class Settings(BaseSettings):
     @field_validator("snmp_community")
     @classmethod
     def comunidade_forte(cls, v: str | None) -> str | None:
-        if v is None or v == "":
-            return None
-        if v.lower() in {"public", "private"} or len(v) < 12:
-            raise ValueError("SNMP_COMMUNITY precisa ter 12 caracteres ou mais e não pode ser "
-                             "'public' nem 'private'")
-        return v
+        return comunidade_valida(v)
 
 
 settings = Settings()

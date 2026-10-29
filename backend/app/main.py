@@ -6,7 +6,7 @@ from typing import Literal
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
-from fastapi.security import OAuth2PasswordRequestForm
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer, OAuth2PasswordRequestForm
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import text
@@ -21,6 +21,7 @@ from .repository import load_rede, restore_all, save_status
 from .security import DUMMY_HASH, create_token, hash_password, verify_password
 from .cycle import DOWN_AFTER, inject_fault, repair_fault, run_cycle, streaks
 from .topology_import import ImportacaoInvalida, importar, previa
+from . import remoto
 import logging
 from contextlib import asynccontextmanager
 
@@ -506,6 +507,66 @@ def estado_do_agendador(user: Usuario = Depends(exigir("noc", "gestor"))):
     if agendador is None:
         return {"ativo": False, "modo": None, "motivo": "coleta automática desligada"}
     return agendador.estado()
+
+
+# ---------- coletores remotos ----------
+class NovoColetor(BaseModel):
+    nome: str = Field(max_length=30)
+
+
+_bearer = HTTPBearer(auto_error=False)
+
+
+def coletor_atual(request: Request,
+                  cred: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> remoto.Coletor:
+    coletor = remoto.autenticar(engine, cred.credentials) if cred else None
+    if coletor is None:
+        audit("coletor_negado", None, request.url.path, "token ausente, inválido ou revogado",
+              ip_de(request))
+        raise HTTPException(401, "Coletor não autenticado", headers={"WWW-Authenticate": "Bearer"})
+    return coletor
+
+
+@app.post("/collectors/register", status_code=201)
+def registrar_coletor(body: NovoColetor, request: Request,
+                      user: Usuario = Depends(exigir("gestor"))):
+    try:
+        cid, token = remoto.registrar(engine, body.nome)
+    except remoto.NomeInvalido as e:
+        raise HTTPException(422, str(e))
+    except remoto.NomeRepetido as e:
+        raise HTTPException(409, str(e))
+    audit("coletor_registrado", user.username, body.nome, None, ip_de(request))
+    return {"id": cid, "nome": body.nome, "token": token,
+            "aviso": "Guarde o token agora: ele não é mostrado de novo."}
+
+
+@app.get("/collectors")
+def listar_coletores(user: Usuario = Depends(exigir("noc", "gestor"))):
+    return remoto.listar(engine)
+
+
+@app.post("/collectors/{cid}/revogar")
+def revogar_coletor(cid: int, request: Request, user: Usuario = Depends(exigir("gestor"))):
+    nome = remoto.revogar(engine, cid)
+    if nome is None:
+        raise HTTPException(404, "Coletor não encontrado")
+    audit("coletor_revogado", user.username, nome, None, ip_de(request))
+    return {"id": cid, "nome": nome, "situacao": "revogado"}
+
+
+@app.get("/collectors/config")
+def configuracao_do_coletor(coletor: remoto.Coletor = Depends(coletor_atual)):
+    return remoto.configuracao(engine, settings.scheduler_interval)
+
+
+@app.post("/collectors/ingest")
+def receber_lote(lote: remoto.Lote, request: Request,
+                 coletor: remoto.Coletor = Depends(coletor_atual)):
+    try:
+        return remoto.receber(engine, coletor, lote, ip_de(request))
+    except remoto.LoteForaDoTempo as e:
+        raise HTTPException(422, str(e))
 
 
 # ---------- interface web (arquivos estáticos em backend/web) ----------
