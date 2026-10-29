@@ -21,12 +21,41 @@ from .repository import load_rede, restore_all, save_status
 from .security import DUMMY_HASH, create_token, hash_password, verify_password
 from .cycle import DOWN_AFTER, inject_fault, repair_fault, run_cycle, streaks
 from .topology_import import ImportacaoInvalida, importar, previa
+import logging
+from contextlib import asynccontextmanager
+
+from .scheduler import criar_agendador
+
+log = logging.getLogger("provnoc")
+agendador = None
 
 # o Windows às vezes registra .js como texto puro, e o navegador então recusa o script
 mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("text/css", ".css")
 
-app = FastAPI(title="ProvNOC", version="0.2.0")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global agendador
+    if settings.scheduler_enabled:
+        # criar_agendador recusa configuração ruim aqui, na partida, em vez de
+        # deixar a API subir coletando errado a cada minuto
+        agendador = criar_agendador(
+            engine,
+            modo=settings.scheduler_mode,
+            intervalo=settings.scheduler_interval,
+            retencao_dias=settings.retention_days,
+            simulacao_habilitada=settings.enable_simulation,
+        )
+        agendador.start()
+        log.info("coleta automática ligada: %s a cada %ss",
+                 settings.scheduler_mode, settings.scheduler_interval)
+    else:
+        log.info("coleta automática desligada (SCHEDULER_ENABLED=false)")
+    yield
+    if agendador is not None:
+        agendador.parar()
+
+app = FastAPI(title="ProvNOC", version="0.3.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173"],  # interface React em desenvolvimento
@@ -470,6 +499,13 @@ def importar_topologia(body: Importacao, request: Request,
     audit("topologia_importada", user.username, "csv",
           f"{resumo['criados']} criados, {resumo['atualizados']} atualizados", ip_de(request))
     return resumo
+
+
+@app.get("/scheduler")
+def estado_do_agendador(user: Usuario = Depends(exigir("noc", "gestor"))):
+    if agendador is None:
+        return {"ativo": False, "modo": None, "motivo": "coleta automática desligada"}
+    return agendador.estado()
 
 
 # ---------- interface web (arquivos estáticos em backend/web) ----------
