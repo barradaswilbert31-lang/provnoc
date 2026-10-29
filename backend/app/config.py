@@ -11,6 +11,10 @@ class Settings(BaseSettings):
     snmp_port: int = Field(161, ge=1, le=65535)
     snmp_timeout: float = Field(1.0, gt=0, le=10)
     model_config = SettingsConfigDict(env_file="../.env", extra="ignore")
+    scheduler_enabled: bool = False      # desligado por padrão: ninguém coleta sem pedir
+    scheduler_mode: str = "coleta"        # "coleta" (rede real) ou "simulacao" (laboratório)
+    scheduler_interval: int = 60          # segundos entre o início de um ciclo e o do próximo
+    retention_days: int = 30              # 0 desliga a limpeza automática
 
     @field_validator("snmp_community")
     @classmethod
