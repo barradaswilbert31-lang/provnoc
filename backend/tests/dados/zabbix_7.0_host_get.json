@@ -1,0 +1,156 @@
+[
+ {
+  "hostid": "10684",
+  "host": "OLT-03",
+  "name": "OLT-03",
+  "status": "0",
+  "interfaces": [
+   {
+    "ip": "127.0.0.13",
+    "dns": "",
+    "type": "2",
+    "main": "1",
+    "useip": "1"
+   }
+  ],
+  "tags": [
+   {
+    "tag": "provnoc:tipo",
+    "value": "olt"
+   }
+  ]
+ },
+ {
+  "hostid": "10683",
+  "host": "POP-B",
+  "name": "POP-B",
+  "status": "0",
+  "interfaces": [
+   {
+    "ip": "10.20.0.3",
+    "dns": "",
+    "type": "2",
+    "main": "1",
+    "useip": "1"
+   }
+  ],
+  "tags": [
+   {
+    "tag": "provnoc:tipo",
+    "value": "pop"
+   },
+   {
+    "tag": "provnoc:pai",
+    "value": "Backbone"
+   }
+  ]
+ },
+ {
+  "hostid": "10686",
+  "host": "ZBX-CTO-13",
+  "name": "ZBX-CTO-13",
+  "status": "0",
+  "interfaces": [],
+  "tags": [
+   {
+    "tag": "provnoc:tipo",
+    "value": "cto"
+   },
+   {
+    "tag": "provnoc:pai",
+    "value": "ZBX-OLT-04"
+   },
+   {
+    "tag": "provnoc:clientes",
+    "value": "20"
+   }
+  ]
+ },
+ {
+  "hostid": "10689",
+  "host": "ZBX-DESATIVADO",
+  "name": "ZBX-DESATIVADO",
+  "status": "1",
+  "interfaces": [
+   {
+    "ip": "127.0.0.92",
+    "dns": "",
+    "type": "2",
+    "main": "1",
+    "useip": "1"
+   }
+  ],
+  "tags": [
+   {
+    "tag": "provnoc:tipo",
+    "value": "olt"
+   },
+   {
+    "tag": "provnoc:pai",
+    "value": "POP-B"
+   }
+  ]
+ },
+ {
+  "hostid": "10685",
+  "host": "ZBX-OLT-04",
+  "name": "ZBX-OLT-04",
+  "status": "0",
+  "interfaces": [
+   {
+    "ip": "127.0.0.14",
+    "dns": "",
+    "type": "2",
+    "main": "1",
+    "useip": "1"
+   }
+  ],
+  "tags": [
+   {
+    "tag": "provnoc:tipo",
+    "value": "olt"
+   },
+   {
+    "tag": "provnoc:pai",
+    "value": "POP-B"
+   }
+  ]
+ },
+ {
+  "hostid": "10688",
+  "host": "ZBX-SEM-PAI",
+  "name": "ZBX-SEM-PAI",
+  "status": "0",
+  "interfaces": [
+   {
+    "ip": "127.0.0.91",
+    "dns": "",
+    "type": "2",
+    "main": "1",
+    "useip": "1"
+   }
+  ],
+  "tags": [
+   {
+    "tag": "provnoc:tipo",
+    "value": "olt"
+   }
+  ]
+ },
+ {
+  "hostid": "10687",
+  "host": "ZBX-SEM-TAG",
+  "name": "ZBX-SEM-TAG",
+  "status": "0",
+  "interfaces": [
+   {
+    "ip": "127.0.0.90",
+    "dns": "",
+    "type": "2",
+    "main": "1",
+    "useip": "1"
+   }
+  ],
+  "tags": []
+ }
+]
