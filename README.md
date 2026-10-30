@@ -4,7 +4,7 @@ Plataforma web de monitoramento, topologia e chamados para provedores de interne
 
 ## Links
 - Protótipo no Figma: https://www.figma.com/design/bdWdVrkdfeRlxgaIA9QNUj/Plataforma-NOC-para-Provedores---Prot%C3%B3tipo?node-id=0-1&t=hPGgmwlHQbTNNEcP-1
-- Documento técnico (v5.0): [PDF](docs/ProvNOC-Documento-Tecnico-Completo.pdf) · [Word](docs/ProvNOC-Documento-Tecnico-Completo.docx)
+- Documento técnico (v5.1): [PDF](docs/ProvNOC-Documento-Tecnico-Completo.pdf) · [Word](docs/ProvNOC-Documento-Tecnico-Completo.docx)
 
 ## Equipe
 Wilbert Barradas, Ruberty Carlos, Daniel Mendes, Ana Keliny, João Freire
