@@ -51,6 +51,15 @@ O IP vem da interface principal do host (SNMP de preferência). Tag ausente não
 
 No Zabbix, crie um token de API (Usuários → Tokens de API) para um usuário com permissão só de leitura nos grupos que interessam. `ZABBIX_GROUP` limita a leitura a um grupo; `ZABBIX_CA_FILE` aceita um certificado próprio. `http://` só é aceito para localhost.
 
+## Backup do banco
+
+Backup lógico em Python puro, sem `pg_dump`: o pg8000 usa o `COPY` do PostgreSQL. Cada backup é um `.zip` com todas as tabelas no mesmo instante (transação `REPEATABLE READ`) e um manifesto com a versão do banco (Alembic), o número de linhas e o SHA-256 de cada tabela. O conteúdo inclui usuários e auditoria: guarde uma cópia fora do servidor, com acesso restrito.
+
+- **Automático:** `BACKUP_ENABLED=true` (com `SCHEDULER_ENABLED=true`) faz um backup a cada `BACKUP_INTERVAL_HOURS` (24) e guarda os `BACKUP_KEEP` (7) mais recentes em `BACKUP_DIR` (padrão `backups/`, fora do git).
+- **Teste de restauração:** com `BACKUP_TEST_RESTORE=true`, cada backup é restaurado num banco temporário, conferido tabela por tabela (SHA-256) e o banco é apagado. O usuário do banco precisa da permissão `CREATEDB`.
+- **Tela Backup** (NOC e gestor): último backup e configuração; o gestor faz um backup na hora.
+- **Terminal:** `python -m app.cli backup`, `backup-verificar ARQUIVO`, `backup-testar ARQUIVO` e `backup-restaurar ARQUIVO --destino URL`. A restauração só aceita um banco **novo e vazio**: cria o esquema da mesma versão pelas migrações e recoloca os dados. Não há restauração pela interface.
+
 ## Sessão e HTTPS
 
 - **Cookie HttpOnly:** ao entrar, a interface recebe a sessão num cookie `HttpOnly`, `SameSite=Strict` (e `Secure` em HTTPS). O JavaScript da página não lê o token, então um script injetado não consegue roubá-lo. Scripts e integrações continuam usando o token do corpo da resposta no cabeçalho `Authorization: Bearer`.

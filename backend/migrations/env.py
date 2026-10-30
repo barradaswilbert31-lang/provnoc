@@ -12,11 +12,15 @@ from app.config import settings
 from app.db import Base
 from app import models  # noqa: F401
 
-config.set_main_option("sqlalchemy.url", settings.database_url)
+# O backup roda as migrações num banco temporário (teste de restauração): passa o endereço
+# em config.attributes["url"]. Sem isso, vale o banco do .env.
+config.set_main_option("sqlalchemy.url",
+                       (config.attributes.get("url") or settings.database_url).replace("%", "%%"))
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.
-if config.config_file_name is not None:
+# Chamado de dentro da API (backup), não mexe no log: fileConfig desligaria os loggers dela.
+if config.config_file_name is not None and not config.attributes.get("sem_log"):
     fileConfig(config.config_file_name)
 
 # add your model's MetaData object here

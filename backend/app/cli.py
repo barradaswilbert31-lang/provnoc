@@ -2,6 +2,7 @@ import argparse
 import getpass
 import re
 import time
+from pathlib import Path
 
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -31,6 +32,36 @@ def imprimir_lista() -> None:
     for r in linhas:
         print(f"{codigo(r.id)} | {r.status:<11} | {r.root:<8} | {r.priority:<7} | "
               f"{r.clients} clientes | {r.suppressed_count} suprimidos")
+
+
+def comando_backup(args) -> None:
+    from . import backup
+    try:
+        if args.cmd == "backup":
+            info = backup.executar(engine, settings.backup_dir, settings.backup_keep,
+                                   testar=not args.sem_teste, quem="cli")
+            if info.get("pulado"):
+                raise SystemExit("Outro backup está em andamento.")
+            print(f"Backup gravado: {Path(settings.backup_dir) / info['arquivo']}")
+            print(f"  {info['linhas']} linhas, {info['tamanho']} bytes, versão do banco {info['revisao']}")
+            print("  restauração testada num banco temporário: ok" if info["restauracao"] else
+                  "  restauração não testada (--sem-teste)")
+            for nome in info["apagados"]:
+                print(f"  apagado (além dos {settings.backup_keep} mais recentes): {nome}")
+        elif args.cmd == "backup-verificar":
+            m = backup.verificar(args.arquivo)
+            print(f"Íntegro: criado em {m['criado_em']}, versão do banco {m['revisao']}")
+            for t, i in m["tabelas"].items():
+                print(f"  {t}: {i['linhas']} linhas")
+        elif args.cmd == "backup-testar":
+            c = backup.testar_restauracao(engine, args.arquivo)
+            print(f"Restauração conferida (conteúdo idêntico, por SHA-256): {sum(c.values())} linhas em {len(c)} tabelas")
+        elif args.cmd == "backup-restaurar":
+            c = backup.restaurar(args.arquivo, args.destino)
+            print(f"Restaurado e conferido: {sum(c.values())} linhas em {len(c)} tabelas.")
+            print("Para usar este banco, aponte o DATABASE_URL do .env para ele e reinicie a API.")
+    except backup.BackupErro as e:
+        raise SystemExit(f"Erro: {e}")
 
 
 def criar_usuario(args) -> None:
@@ -146,10 +177,23 @@ def main() -> None:
     c.add_argument("username")
     c.add_argument("--nome", required=True)
     c.add_argument("--perfil", required=True, choices=["noc", "tecnico", "gestor"])
+    bk = sub.add_parser("backup", help="faz um backup do banco agora (e testa a restauração)")
+    bk.add_argument("--sem-teste", action="store_true", help="não testa a restauração")
+    bv = sub.add_parser("backup-verificar", help="confere a integridade de um arquivo de backup")
+    bv.add_argument("arquivo")
+    bt = sub.add_parser("backup-testar", help="restaura um backup num banco temporário, confere e apaga")
+    bt.add_argument("arquivo")
+    br = sub.add_parser("backup-restaurar", help="restaura um backup num banco NOVO e vazio")
+    br.add_argument("arquivo")
+    br.add_argument("--destino", required=True, help="endereço do banco vazio (postgresql+pg8000://...)")
     args = ap.parse_args()
 
     if args.cmd == "criar-usuario":
         criar_usuario(args)
+        return
+
+    if args.cmd.startswith("backup"):
+        comando_backup(args)
         return
 
     if args.cmd == "metricas":
