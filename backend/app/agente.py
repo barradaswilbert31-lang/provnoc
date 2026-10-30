@@ -7,6 +7,7 @@ da plataforma; a configuração vem de variáveis de ambiente (ou de um arquivo 
     PROVNOC_COLLECTOR_TOKEN  token gerado em POST /collectors/register
     PROVNOC_CA_FILE          opcional: certificado da plataforma, se for autoassinado
     SNMP_COMMUNITY, SNMP_PORT, SNMP_TIMEOUT   opcionais: SNMP desligado sem comunidade
+    SNMP_VERSION=3, SNMP_USER, SNMP_AUTH_PROTOCOL, SNMP_AUTH_PASSWORD   SNMPv3 (authNoPriv)
 
 Uso: python -m app.agente [--env agente.env] [-n 3]
 """
@@ -24,7 +25,7 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import urlsplit
 
-from .sondas import Pinger, amostra_snmp, comunidade_valida, ping, sondar
+from .sondas import Pinger, amostra_snmp, credencial_snmp, ping, sondar
 
 LOCAIS = {"localhost", "127.0.0.1", "::1"}
 INTERVALO_MIN, INTERVALO_MAX = 10, 3600
@@ -148,14 +149,17 @@ def main(argv: list[str] | None = None) -> int:
     try:
         cliente = Cliente(os.environ.get("PROVNOC_URL", ""), os.environ.get("PROVNOC_COLLECTOR_TOKEN", ""),
                           os.environ.get("PROVNOC_CA_FILE") or None)
-        comunidade = comunidade_valida(os.environ.get("SNMP_COMMUNITY"))
+        credencial = credencial_snmp(os.environ.get("SNMP_VERSION"), os.environ.get("SNMP_COMMUNITY"),
+                                     os.environ.get("SNMP_USER"), os.environ.get("SNMP_AUTH_PROTOCOL"),
+                                     os.environ.get("SNMP_AUTH_PASSWORD"))
         porta = int(os.environ.get("SNMP_PORT", "161"))
         timeout = float(os.environ.get("SNMP_TIMEOUT", "1.0"))
     except (ValueError, OSError, ssl.SSLError) as e:
         print(f"configuração inválida: {e}", file=sys.stderr)
         return 1
-    getter = (lambda ip, idx: amostra_snmp(ip, idx, comunidade, porta, timeout)) if comunidade else None
-    print(f"agente ligado: {cliente.url} (SNMP {'ligado' if getter else 'desligado'})")
+    getter = (lambda ip, idx: amostra_snmp(ip, idx, credencial, porta, timeout)) if credencial else None
+    modo = "desligado" if not credencial else ("v2c" if isinstance(credencial, str) else "v3 com autenticação")
+    print(f"agente ligado: {cliente.url} (SNMP {modo})")
     try:
         return rodar(cliente, getter=getter, n=args.n)
     except KeyboardInterrupt:

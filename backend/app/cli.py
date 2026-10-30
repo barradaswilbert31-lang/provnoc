@@ -94,8 +94,9 @@ def comando_coletar(args) -> None:
 
 
 def comando_snmp(args) -> None:
-    if not settings.snmp_community:
-        raise SystemExit("Defina SNMP_COMMUNITY (e SNMP_PORT) no .env.")
+    if not settings.credencial_snmp:
+        raise SystemExit("Defina SNMP_COMMUNITY (v2c) ou SNMP_VERSION=3 com SNMP_USER e "
+                         "SNMP_AUTH_PASSWORD no .env.")
     with engine.connect() as conn:
         r = conn.execute(text("SELECT host(ip) AS ip, snmp_if_index AS idx FROM devices WHERE name = :n"),
                          {"n": args.equipamento}).one_or_none()

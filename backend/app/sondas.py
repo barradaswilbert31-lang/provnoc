@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Callable
 
 from . import snmp
+from .snmpv3 import UsuarioV3
 
 Pinger = Callable[[str], bool]
 SnmpGetter = Callable[[str, "int | None"], "dict | None"]   # (ip, ifIndex) -> amostra ou None
@@ -52,21 +53,34 @@ def comunidade_valida(v: str | None) -> str | None:
     return v
 
 
-def amostra_snmp(ip: str, if_index: int | None, comunidade: str | None, porta: int,
+def credencial_snmp(versao: str | None, comunidade: str | None = None, usuario: str | None = None,
+                    protocolo: str | None = None, senha: str | None = None) -> "str | UsuarioV3 | None":
+    """O que o cliente SNMP usa: a comunidade (v2c), um usuário SNMPv3 ou None (SNMP desligado)."""
+    versao = (versao or "2c").strip().lower()
+    if versao == "2c":
+        return comunidade_valida(comunidade)
+    if versao == "3":
+        if not usuario or not senha:
+            raise ValueError("SNMP_VERSION=3 exige SNMP_USER e SNMP_AUTH_PASSWORD")
+        return UsuarioV3(usuario, senha, (protocolo or "SHA-256").strip().upper())
+    raise ValueError("SNMP_VERSION precisa ser 2c ou 3")
+
+
+def amostra_snmp(ip: str, if_index: int | None, credencial: "str | UsuarioV3 | None", porta: int,
                  timeout: float) -> dict | None:
     """Lê o uptime (e o estado da interface, se houver ifIndex).
 
     Devolve {rtt_ms, uptime_s, if_status}, ou None se o SNMP está desligado ou o agente não respondeu.
     rtt_ms é o tempo de resposta do próprio SNMP, e não o do ICMP.
     """
-    if not comunidade:
+    if not credencial:
         return None
     oids = [snmp.SYS_UPTIME]
     oid_if = f"{snmp.IF_OPER_STATUS}.{int(if_index)}" if if_index else None
     if oid_if:
         oids.append(oid_if)
     try:
-        valores, rtt = snmp.get(ip, oids, comunidade, porta, timeout)
+        valores, rtt = snmp.get(ip, oids, credencial, porta, timeout)
     except snmp.SnmpError:
         return None
     ticks = valores.get(snmp.SYS_UPTIME)

@@ -1,4 +1,4 @@
-"""Cliente SNMPv2c mínimo (somente GET), em Python puro.
+"""Cliente SNMP mínimo (somente GET), em Python puro: v2c aqui e v3 em app.snmpv3.
 
 Escrito sem dependências porque o Windows de desenvolvimento bloqueia bibliotecas com
 extensões binárias. Tudo o que chega da rede é tratado como não confiável: o decodificador
@@ -7,14 +7,15 @@ confere limites e tamanhos e só levanta SnmpError.
 import os
 import socket
 import time
+from typing import Callable
 
 # tipos ASN.1/BER e SNMP
 INTEGER, OCTETS, NULO, OID = 0x02, 0x04, 0x05, 0x06
 SEQUENCIA = 0x30
 IPADDR, COUNTER32, GAUGE32, TIMETICKS, OPACO, COUNTER64 = 0x40, 0x41, 0x42, 0x43, 0x44, 0x46
 SEM_OBJETO, SEM_INSTANCIA, FIM_DA_MIB = 0x80, 0x81, 0x82
-GET_REQUEST, GET_RESPONSE = 0xA0, 0xA2
-VERSAO_V2C = 1
+GET_REQUEST, GET_RESPONSE, REPORT = 0xA0, 0xA2, 0xA8
+VERSAO_V2C, VERSAO_V3 = 1, 3
 MAX_PROFUNDIDADE = 6
 
 SYS_UPTIME = "1.3.6.1.2.1.1.3.0"
@@ -148,23 +149,8 @@ def decodificar_valor(tag: int, b: bytes):
     raise SnmpError(f"tipo desconhecido: 0x{tag:02x}")
 
 
-def decodificar_mensagem(dados: bytes) -> dict:
-    """Decodifica uma mensagem SNMPv2c. Devolve {versao, comunidade, tipo_pdu, request_id,
-    erro, indice_erro, varbinds: [(oid, valor)]}."""
-    tag, corpo, fim = ler_tlv(dados, 0)
-    if tag != SEQUENCIA or fim != len(dados):
-        raise SnmpError("mensagem inválida")
-    t, b, pos = ler_tlv(corpo, 0)
-    if t != INTEGER:
-        raise SnmpError("versão ausente")
-    versao = _inteiro(b)
-    t, b, pos = ler_tlv(corpo, pos)
-    if t != OCTETS:
-        raise SnmpError("comunidade ausente")
-    comunidade = b.decode("utf-8", errors="replace")
-    tipo, pdu, pos = ler_tlv(corpo, pos)
-    if tipo not in (GET_REQUEST, GET_RESPONSE) or pos != len(corpo):
-        raise SnmpError("PDU não suportado")
+def ler_pdu(pdu: bytes) -> dict:
+    """Conteúdo de um PDU (o mesmo no v2c e no v3): request-id, erro, índice do erro e varbinds."""
     campos, p = [], 0
     for _ in range(3):
         t, b, p = ler_tlv(pdu, p)
@@ -186,21 +172,38 @@ def decodificar_mensagem(dados: bytes) -> dict:
         if r != len(vb):
             raise SnmpError("variável com bytes sobrando")
         varbinds.append((decodificar_oid(b1), decodificar_valor(t2, b2)))
-    return {"versao": versao, "comunidade": comunidade, "tipo_pdu": tipo, "request_id": campos[0],
-            "erro": campos[1], "indice_erro": campos[2], "varbinds": varbinds}
+    return {"request_id": campos[0], "erro": campos[1], "indice_erro": campos[2], "varbinds": varbinds}
+
+
+def decodificar_mensagem(dados: bytes) -> dict:
+    """Decodifica uma mensagem SNMPv2c. Devolve {versao, comunidade, tipo_pdu, request_id,
+    erro, indice_erro, varbinds: [(oid, valor)]}."""
+    tag, corpo, fim = ler_tlv(dados, 0)
+    if tag != SEQUENCIA or fim != len(dados):
+        raise SnmpError("mensagem inválida")
+    t, b, pos = ler_tlv(corpo, 0)
+    if t != INTEGER:
+        raise SnmpError("versão ausente")
+    versao = _inteiro(b)
+    t, b, pos = ler_tlv(corpo, pos)
+    if t != OCTETS:
+        raise SnmpError("comunidade ausente")
+    comunidade = b.decode("utf-8", errors="replace")
+    tipo, pdu, pos = ler_tlv(corpo, pos)
+    if tipo not in (GET_REQUEST, GET_RESPONSE) or pos != len(corpo):
+        raise SnmpError("PDU não suportado")
+    pdu_lido = ler_pdu(pdu)
+    return {"versao": versao, "comunidade": comunidade, "tipo_pdu": tipo, **pdu_lido}
 
 
 # ---------------- cliente ----------------
-def get(ip: str, oids: list[str], comunidade: str, porta: int = 161,
-        timeout: float = 1.0, tentativas: int = 1) -> tuple[dict, float]:
-    """GET de vários OIDs. Devolve ({oid: valor ou None}, tempo de resposta em ms).
+def trocar(ip: str, porta: int, pedido: bytes, timeout: float, aceitar: Callable[[bytes], object],
+           tentativas: int = 1) -> tuple[object, float]:
+    """Envia o pedido e espera a resposta. Devolve (o que aceitar() devolveu, tempo em ms).
 
-    Só aceita resposta que venha do próprio endereço consultado e que repita o request-id.
+    Só considera datagramas do próprio endereço consultado. aceitar() devolve None para
+    "não é a minha resposta" (continua esperando) e pode levantar SnmpError para encerrar.
     """
-    if not oids or len(oids) > 20:
-        raise SnmpError("peça de 1 a 20 OIDs")
-    request_id = int.from_bytes(os.urandom(4), "big") & 0x7FFFFFFF
-    pedido = montar_get(request_id, comunidade, oids)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         for _ in range(max(1, tentativas)):
             inicio = time.perf_counter()
@@ -219,14 +222,36 @@ def get(ip: str, oids: list[str], comunidade: str, porta: int = 161,
                     raise SnmpTimeout(f"sem resposta de {ip}: {e}")
                 if origem[0] != ip or origem[1] != porta:
                     continue                              # ignora respostas de outro endereço
-                try:
-                    msg = decodificar_mensagem(dados)
-                except SnmpError:
-                    continue                              # lixo na porta: ignora e espera a resposta certa
-                if msg["tipo_pdu"] != GET_RESPONSE or msg["request_id"] != request_id:
-                    continue
-                if msg["erro"] != 0:
-                    raise SnmpError(f"o agente devolveu erro {msg['erro']}")
-                rtt = (time.perf_counter() - inicio) * 1000
-                return dict(msg["varbinds"]), rtt
+                resultado = aceitar(dados)
+                if resultado is not None:
+                    return resultado, (time.perf_counter() - inicio) * 1000
     raise SnmpTimeout(f"sem resposta de {ip}")
+
+
+def get(ip: str, oids: list[str], credencial, porta: int = 161,
+        timeout: float = 1.0, tentativas: int = 1) -> tuple[dict, float]:
+    """GET de vários OIDs. Devolve ({oid: valor ou None}, tempo de resposta em ms).
+
+    credencial: a comunidade (texto, SNMPv2c) ou um app.snmpv3.UsuarioV3 (SNMPv3).
+    Só aceita resposta que venha do próprio endereço consultado e que repita o request-id.
+    """
+    if not oids or len(oids) > 20:
+        raise SnmpError("peça de 1 a 20 OIDs")
+    if not isinstance(credencial, str):
+        from . import snmpv3
+        return snmpv3.get(ip, oids, credencial, porta, timeout, tentativas)
+    request_id = int.from_bytes(os.urandom(4), "big") & 0x7FFFFFFF
+    pedido = montar_get(request_id, credencial, oids)
+
+    def aceitar(dados: bytes):
+        try:
+            msg = decodificar_mensagem(dados)
+        except SnmpError:
+            return None                                   # lixo na porta: ignora e espera a resposta certa
+        if msg["tipo_pdu"] != GET_RESPONSE or msg["request_id"] != request_id:
+            return None
+        if msg["erro"] != 0:
+            raise SnmpError(f"o agente devolveu erro {msg['erro']}")
+        return dict(msg["varbinds"])
+
+    return trocar(ip, porta, pedido, timeout, aceitar, tentativas)

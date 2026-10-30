@@ -7,8 +7,8 @@ from .sondas import Pinger, SnmpGetter, amostra_snmp, ping, sondar  # noqa: F401
 
 
 def snmp_padrao(ip: str, if_index: int | None = None) -> dict | None:
-    """Amostra SNMP com a comunidade, a porta e o tempo limite do .env (None se o SNMP está desligado)."""
-    return amostra_snmp(ip, if_index, settings.snmp_community, settings.snmp_port, settings.snmp_timeout)
+    """Amostra SNMP (v2c ou v3) com a configuração do .env (None se o SNMP está desligado)."""
+    return amostra_snmp(ip, if_index, settings.credencial_snmp, settings.snmp_port, settings.snmp_timeout)
 
 
 def inferir(alvos: list[dict], resultados: dict[str, bool]) -> dict[str, bool]:
