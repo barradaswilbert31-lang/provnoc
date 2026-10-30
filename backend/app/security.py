@@ -41,17 +41,28 @@ def verify_password(password: str, stored: str) -> bool:
 DUMMY_HASH = hash_password("senha-falsa-para-tempo-constante")
 
 
-def create_token(username: str) -> str:
+def create_token(username: str, versao: int = 0) -> str:
+    """versao: a sessão do usuário no banco (users.session_version). O logout a incrementa,
+    e todo token emitido antes deixa de valer na hora."""
     agora = datetime.now(timezone.utc)
-    payload = {"sub": username, "iat": agora,
+    payload = {"sub": username, "sv": versao, "iat": agora,
                "exp": agora + timedelta(minutes=settings.access_token_minutes)}
     return jwt.encode(payload, settings.jwt_secret, algorithm="HS256")
 
 
-def decode_token(token: str) -> str | None:
+def ler_token(token: str) -> tuple[str, int] | None:
+    """Devolve (usuário, versão da sessão), ou None se o token é inválido ou expirou."""
     try:
         dados = jwt.decode(token, settings.jwt_secret, algorithms=["HS256"],
                            options={"require": ["exp", "sub"]})
     except jwt.PyJWTError:
         return None
-    return dados["sub"]
+    versao = dados.get("sv", 0)
+    if not isinstance(dados["sub"], str) or not isinstance(versao, int):
+        return None
+    return dados["sub"], versao
+
+
+def decode_token(token: str) -> str | None:
+    lido = ler_token(token)
+    return lido[0] if lido else None

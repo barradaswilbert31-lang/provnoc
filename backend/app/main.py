@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer, OAuth2PasswordRequestForm
@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from .auth import Usuario, audit, exigir, ip_de, usuario_atual
+from .auth import COOKIE_SESSAO, Usuario, audit, exigir, ip_de, usuario_atual
 from .config import settings
 from .correlation import descendants, fail, root_causes
 from .db import engine
@@ -73,6 +73,9 @@ CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' 
 async def cabecalhos_de_seguranca(request: Request, call_next):
     resposta = await call_next(request)
     resposta.headers["X-Content-Type-Options"] = "nosniff"
+    if request.url.scheme == "https":
+        # o navegador passa a usar só HTTPS com este endereço por um ano
+        resposta.headers["Strict-Transport-Security"] = "max-age=31536000"
     resposta.headers["Referrer-Policy"] = "no-referrer"
     if request.url.path.startswith("/app"):
         resposta.headers["Content-Security-Policy"] = CSP
@@ -91,6 +94,8 @@ TRANSICOES = {
 TECNICO = "Técnico de campo"
 MAX_TENTATIVAS = 5
 BLOQUEIO_MINUTOS = 15
+LIMITE_POR_IP = 20       # falhas de login de um mesmo endereço em JANELA_IP_MINUTOS
+JANELA_IP_MINUTOS = 15
 
 
 class Alteracao(BaseModel):
@@ -146,14 +151,24 @@ def health():
 
 # ---------- autenticação ----------
 @app.post("/auth/login")
-def login(request: Request, form: OAuth2PasswordRequestForm = Depends()):
+def login(request: Request, response: Response, form: OAuth2PasswordRequestForm = Depends()):
     ip = ip_de(request)
     agora = datetime.now(timezone.utc)
     resposta = None
+    # Limite por endereço: o bloqueio por conta não segura quem testa uma senha em muitas
+    # contas. A conta é feita antes do scrypt, então um ataque em massa não gasta CPU.
+    with engine.connect() as conn:
+        falhas_ip = conn.execute(text(
+            "SELECT count(*) FROM audit_log WHERE ip = :ip AND action = 'login_falha' "
+            "AND at > now() - make_interval(mins => :j)"), {"ip": ip, "j": JANELA_IP_MINUTOS}).scalar()
+    if ip and falhas_ip >= LIMITE_POR_IP:
+        audit("login_limitado", form.username, ip=ip)
+        raise HTTPException(429, "Muitas tentativas a partir deste endereço. Tente de novo em alguns minutos.",
+                            headers={"Retry-After": str(JANELA_IP_MINUTOS * 60)})
     with engine.begin() as conn:
         u = conn.execute(text(
             "SELECT id, username, name, role, password_hash, active, failed_attempts, "
-            "locked_until FROM users WHERE username = :u FOR UPDATE"),
+            "locked_until, session_version FROM users WHERE username = :u FOR UPDATE"),
             {"u": form.username}).one_or_none()
         ok = verify_password(form.password, u.password_hash if u else DUMMY_HASH)
         bloqueado = bool(u and u.locked_until and u.locked_until > agora)
@@ -161,8 +176,8 @@ def login(request: Request, form: OAuth2PasswordRequestForm = Depends()):
             conn.execute(text("UPDATE users SET failed_attempts = 0, locked_until = NULL, "
                               "last_login_at = now() WHERE id = :i"), {"i": u.id})
             audit("login", u.username, ip=ip, conn=conn)
-            resposta = {"access_token": create_token(u.username), "token_type": "bearer",
-                        "role": u.role, "name": u.name}
+            token = create_token(u.username, u.session_version)
+            resposta = {"access_token": token, "token_type": "bearer", "role": u.role, "name": u.name}
         else:
             if u and u.active and not bloqueado:
                 tentativas = u.failed_attempts + 1
@@ -179,7 +194,23 @@ def login(request: Request, form: OAuth2PasswordRequestForm = Depends()):
         # mesma resposta para usuário inexistente, senha errada, conta bloqueada ou inativa
         raise HTTPException(401, "Usuário ou senha inválidos",
                             headers={"WWW-Authenticate": "Bearer"})
+    # A interface usa o cookie: HttpOnly (o JavaScript não lê), SameSite=Strict (outro site
+    # não o envia) e Secure em HTTPS. O token no corpo continua para a API e os scripts.
+    response.set_cookie(COOKIE_SESSAO, resposta["access_token"], max_age=settings.access_token_minutes * 60,
+                        httponly=True, samesite="strict", secure=request.url.scheme == "https", path="/")
     return resposta
+
+
+@app.post("/auth/logout")
+def logout(request: Request, response: Response, user: Usuario = Depends(usuario_atual)):
+    """Encerra todas as sessões do usuário: os tokens emitidos até agora deixam de valer."""
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE users SET session_version = session_version + 1 WHERE id = :i"),
+                     {"i": user.id})
+        audit("logout", user.username, ip=ip_de(request), conn=conn)
+    response.delete_cookie(COOKIE_SESSAO, path="/", httponly=True, samesite="strict",
+                           secure=request.url.scheme == "https")
+    return {"ok": True}
 
 
 @app.get("/me")
