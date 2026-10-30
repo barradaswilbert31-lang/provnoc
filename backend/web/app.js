@@ -56,17 +56,120 @@ async function api(caminho, { method = "GET", json, body } = {}) {
   return dados;
 }
 
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function svg(tag, attrs = {}, ...filhos) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+  for (const f of filhos.flat()) {
+    if (f == null || f === false) continue;
+    el.append(f instanceof Node ? f : document.createTextNode(String(f)));
+  }
+  return el;
+}
+
+// Ícones de traço (24 × 24) desenhados aqui: sem biblioteca nem arquivo externo,
+// o que a política de segurança da página exige.
+const ICONES = {
+  painel: ["M3 3h7v9H3z", "M14 3h7v5h-7z", "M14 12h7v9h-7z", "M3 16h7v5H3z"],
+  rede: ["M9 2h6v5H9z", "M12 7v4", "M5 11h14", "M5 11v4", "M19 11v4", "M2 15h6v5H2z", "M16 15h6v5h-6z"],
+  alerta: ["M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z", "M12 9v4", "M12 17h.01"],
+  importar: ["M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4", "M17 8l-5-5-5 5", "M12 3v12"],
+  pessoas: ["M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2", "M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8z",
+            "M23 21v-2a4 4 0 0 0-3-3.87", "M16 3.13a4 4 0 0 1 0 7.75"],
+  sair: ["M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4", "M16 17l5-5-5-5", "M21 12H9"],
+  menu: ["M3 6h18", "M3 12h18", "M3 18h18"],
+  fechar: ["M18 6 6 18", "M6 6l12 12"],
+  sol: ["M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z", "M12 2v2", "M12 20v2", "M4.9 4.9l1.4 1.4", "M17.7 17.7l1.4 1.4",
+        "M2 12h2", "M20 12h2", "M4.9 19.1l1.4-1.4", "M17.7 6.3l1.4-1.4"],
+  lua: ["M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"],
+  servidor: ["M3 4h18v6H3z", "M3 14h18v6H3z", "M7 7h.01", "M7 17h.01"],
+  camadas: ["M12 2 2 7l10 5 10-5-10-5z", "M2 17l10 5 10-5", "M2 12l10 5 10-5"],
+  ok: ["M22 11.1V12a10 10 0 1 1-5.9-9.1", "M22 4 12 14l-3-3"],
+  erro: ["M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z", "M15 9l-6 6", "M9 9l6 6"],
+  info: ["M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z", "M12 16v-4", "M12 8h.01"],
+  voltar: ["M19 12H5", "M12 19l-7-7 7-7"],
+  seta: ["M5 12h14", "M12 5l7 7-7 7"],
+  raio: ["M13 2 3 14h9l-1 8 10-12h-9l1-8z"],
+  avancar: ["M5 4l10 8-10 8z", "M19 5v14"],
+  reparar: ["M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9l-3.8 3.8z"],
+  restaurar: ["M1 4v6h6", "M3.5 15a9 9 0 1 0 2.1-9.4L1 10"],
+  buscar: ["M11 3a8 8 0 1 0 0 16 8 8 0 0 0 0-16z", "M21 21l-4.4-4.4"],
+  banco: ["M3 5c0-1.7 4-3 9-3s9 1.3 9 3-4 3-9 3-9-1.3-9-3z", "M3 5v14c0 1.7 4 3 9 3s9-1.3 9-3V5", "M3 12c0 1.7 4 3 9 3s9-1.3 9-3"],
+  escudo: ["M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"],
+  mais: ["M12 5v14", "M5 12h14"],
+  desfazer: ["M3 7v6h6", "M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"],
+  pulso: ["M22 12h-4l-3 9L9 3l-3 9H2"],
+  arquivo: ["M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z", "M14 2v6h6", "M8 13h8", "M8 17h5"],
+  relogio: ["M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z", "M12 6v6l4 2"],
+  check: ["M20 6 9 17l-5-5"],
+};
+
+function icone(nome, classe = "ic") {
+  return svg("svg", { viewBox: "0 0 24 24", class: classe, "aria-hidden": "true", fill: "none", stroke: "currentColor",
+                      "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round", focusable: "false" },
+    (ICONES[nome] || []).map(d => svg("path", { d })));
+}
+
 const quando = iso => (iso ? new Date(iso).toLocaleString("pt-BR") : "—");
 const chip = (texto, cor) => h("span", { class: "chip " + cor }, texto);
 const prioridadeChip = p => chip(p, p === "Crítica" ? "bad" : p === "Alta" ? "warn" : "info");
 const statusChip = s => chip(STATUS[s] || s, COR_STATUS[s] || "mute");
-const botao = (texto, aoClicar, classe = "primary") => h("button", { class: "btn " + classe, type: "button", onclick: aoClicar }, texto);
+
+// Botão com ícone opcional. Se a ação devolve uma promessa, o botão fica desativado e
+// mostra que está processando até ela terminar (evita clique duplo).
+function botao(texto, aoClicar, classe = "primary", ic = null) {
+  const b = h("button", { class: "btn " + classe, type: "button" }, ic ? icone(ic) : null, h("span", {}, texto));
+  b.addEventListener("click", async ev => {
+    const r = aoClicar(ev);
+    if (!r || typeof r.then !== "function") return;
+    b.disabled = true;
+    b.classList.add("ocupado");
+    try { await r; } finally { b.disabled = false; b.classList.remove("ocupado"); }
+  });
+  return b;
+}
+
+// estado vazio: ícone, título e explicação do que fazer
+const vazio = (ic, titulo, texto, cor = "") => h("div", { class: "vazio " + cor },
+  h("span", { class: "vazio-ic" }, icone(ic)), h("strong", {}, titulo), texto ? h("p", {}, texto) : null);
+
+// célula com o nome da coluna, que aparece no celular quando a tabela vira cartões
+const celula = (rotulo, ...conteudo) => h("td", { "data-label": rotulo }, ...conteudo);
 
 function toast(msg, tipo = "bad") {
-  const t = h("div", { class: "toast " + tipo, role: "status" }, msg);
-  document.body.append(t);
+  let pilha = document.getElementById("toasts");
+  if (!pilha) {
+    pilha = h("div", { id: "toasts", class: "toasts", "aria-live": "polite" });
+    document.body.append(pilha);
+  }
+  const t = h("div", { class: "toast " + tipo, role: tipo === "bad" ? "alert" : "status" },
+    icone(tipo === "ok" ? "ok" : "erro"), h("span", {}, msg),
+    h("button", { class: "fechar", type: "button", "aria-label": "Fechar aviso", onclick: () => t.remove() }, icone("fechar")));
+  pilha.append(t);
+  while (pilha.children.length > 3) pilha.firstElementChild.remove();
   setTimeout(() => t.remove(), 6000);
 }
+
+// ---------- tema claro / escuro ----------
+// Sem escolha salva, a página segue o sistema; a escolha manual fica só neste navegador.
+const CHAVE_TEMA = "provnoc-tema";
+try {
+  const salvo = localStorage.getItem(CHAVE_TEMA);
+  if (salvo === "dark" || salvo === "light") document.documentElement.dataset.theme = salvo;
+} catch (e) { /* armazenamento bloqueado: segue o sistema */ }
+const temaEscuro = () => (document.documentElement.dataset.theme
+  || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")) === "dark";
+
+function trocarTema() {
+  const novo = temaEscuro() ? "light" : "dark";
+  document.documentElement.dataset.theme = novo;
+  try { localStorage.setItem(CHAVE_TEMA, novo); } catch (e) { /* vale só nesta aba */ }
+  desenhar(true);
+}
+
+const iniciais = nome => nome.split(/\s+/).filter(Boolean).slice(0, 2).map(p => p[0].toUpperCase()).join("") || "?";
+const logo = () => h("span", { class: "logo" }, icone("rede"));
 
 async function sair() {
   // logout no servidor: o token deixa de valer, mesmo se alguém tiver copiado o cookie
@@ -76,33 +179,68 @@ async function sair() {
   desenhar();
 }
 
+// telas que se atualizam sozinhas a cada 10 s (ver o setInterval no fim do arquivo)
+const SEM_ATUALIZACAO = ["usuarios", "importar"];
+
 function shell(titulo, subtitulo, acoes, conteudo, ativo) {
-  const itens = [["dashboard", "Dashboard"], ["topologia", "Topologia"], ["incidentes", "Incidentes"]];
-  if (["noc", "gestor"].includes(state.user.role)) itens.push(["importar", "Importar topologia"]);
-  if (state.user.role === "gestor") itens.push(["usuarios", "Usuários e perfis"]);
-  return h("div", { class: "layout" },
-    h("aside", { class: "side" },
-      h("div", { class: "brand" }, "ProvNOC"),
-      h("div", { class: "brand-sub" }, "Gestão de rede para provedores"),
-      h("nav", {}, itens.map(([id, nome]) =>
-        h("a", { href: "#/" + id, class: "nav" + (id === ativo ? " on" : "") }, nome))),
+  const operacao = [["dashboard", "Dashboard", "painel"], ["topologia", "Topologia", "rede"],
+                    ["incidentes", "Incidentes", "alerta"]];
+  const admin = [];
+  if (["noc", "gestor"].includes(state.user.role)) admin.push(["importar", "Importar topologia", "importar"]);
+  if (state.user.role === "gestor") admin.push(["usuarios", "Usuários e perfis", "pessoas"]);
+  const link = ([id, nome, ic]) => h("a", { href: "#/" + id, class: "nav" + (id === ativo ? " on" : ""),
+    "aria-current": id === ativo ? "page" : false }, icone(ic), nome);
+  const marca = () => h("a", { class: "marca", href: "#/dashboard" }, logo(),
+    h("span", {}, h("span", { class: "brand" }, "ProvNOC"), h("span", { class: "brand-sub" }, "Gestão de rede para provedores")));
+  const layout = h("div", { class: "layout" });
+  const gaveta = aberta => {
+    layout.classList.toggle("aberto", aberta);
+    menuBtn.setAttribute("aria-expanded", String(aberta));
+  };
+  const menuBtn = h("button", { class: "btn icone", type: "button", "aria-label": "Abrir menu", "aria-expanded": "false",
+    "aria-controls": "menu-lateral", onclick: () => gaveta(!layout.classList.contains("aberto")) }, icone("menu"));
+  const escuro = temaEscuro();
+  layout.append(
+    h("div", { class: "barra-movel" }, menuBtn, marca()),
+    h("div", { class: "fundo-gaveta", onclick: () => gaveta(false) }),
+    h("aside", { class: "side", id: "menu-lateral", onkeydown: ev => { if (ev.key === "Escape") gaveta(false); } },
+      marca(),
+      h("nav", { "aria-label": "Menu principal" },
+        h("span", { class: "nav-titulo" }, "Operação"), operacao.map(link),
+        admin.length ? [h("span", { class: "nav-titulo" }, "Administração"), ...admin.map(link)] : null),
       h("div", { class: "me" },
-        h("strong", {}, state.user.name),
-        h("span", {}, "Perfil: " + PERFIL[state.user.role]),
-        botao("Sair", sair, "ghost"))),
-    h("main", { class: "main" },
+        h("div", { class: "me-id" }, h("span", { class: "avatar", "aria-hidden": "true" }, iniciais(state.user.name)),
+          h("div", { class: "me-txt" }, h("strong", {}, state.user.name), h("span", {}, "Perfil: " + PERFIL[state.user.role]))),
+        h("div", { class: "me-acoes" },
+          h("button", { class: "btn ghost icone", type: "button", onclick: trocarTema,
+            "aria-label": escuro ? "Usar tema claro" : "Usar tema escuro", title: escuro ? "Tema claro" : "Tema escuro" },
+            icone(escuro ? "sol" : "lua")),
+          botao("Sair", sair, "ghost", "sair")))),
+    h("main", { class: "main", id: "conteudo" },
       h("header", { class: "top" },
-        h("div", {}, h("h1", {}, titulo), h("p", { class: "muted" }, subtitulo)),
+        h("div", { class: "top-texto" }, h("h1", {}, titulo), subtitulo ? h("p", { class: "muted" }, subtitulo) : null,
+          SEM_ATUALIZACAO.includes(ativo) ? null
+            : h("span", { class: "ao-vivo" }, "Atualizado às " + new Date().toLocaleTimeString("pt-BR") + " · a cada 10 s")),
         h("div", { class: "actions" }, acoes)),
       conteudo));
+  return layout;
 }
 
 // ---------- telas ----------
 function telaLogin(erro = "") {
-  const msg = h("div", { class: "notice bad", role: "alert", hidden: !erro }, erro);
-  const usuario = h("input", { id: "usuario", name: "username", autocomplete: "username", required: "" });
+  const msgTexto = h("span", {}, erro);
+  const msg = h("div", { class: "notice bad", role: "alert", hidden: !erro }, icone("erro"), msgTexto);
+  const usuario = h("input", { id: "usuario", name: "username", autocomplete: "username", required: "",
+                               autocapitalize: "none", spellcheck: "false" });
   const senha = h("input", { id: "senha", name: "password", type: "password", autocomplete: "current-password", required: "" });
   const entrar = h("button", { class: "btn primary", type: "submit" }, "Entrar");
+  const mostrar = h("button", { class: "btn ghost", type: "button", "aria-controls": "senha", "aria-pressed": "false",
+    onclick: () => {
+      const ver = senha.type === "password";
+      senha.type = ver ? "text" : "password";
+      mostrar.textContent = ver ? "Ocultar" : "Mostrar";
+      mostrar.setAttribute("aria-pressed", String(ver));
+    } }, "Mostrar");
   const form = h("form", { class: "card login-card", onsubmit: async ev => {
       ev.preventDefault();
       entrar.disabled = true;
@@ -114,30 +252,46 @@ function telaLogin(erro = "") {
         location.hash = "#/dashboard";
         desenhar();
       } catch (e) {
-        msg.textContent = e.message;
+        msgTexto.textContent = e.message;
         msg.hidden = false;
         senha.value = "";
-      } finally { entrar.disabled = false; }
+        senha.focus();
+      } finally { entrar.disabled = false; entrar.classList.remove("ocupado"); }
     } },
-    h("h1", {}, "ProvNOC"),
-    h("p", { class: "muted" }, "Da falha ao chamado em um único fluxo."),
+    h("div", { class: "marca-movel" }, logo(), h("span", { class: "brand" }, "ProvNOC")),
+    h("div", {}, h("h1", {}, "Entrar"),
+      h("p", { class: "muted" }, "Use o usuário e a senha cadastrados pelo gestor.")),
     msg,
     h("label", { for: "usuario" }, "Usuário", usuario),
-    h("label", { for: "senha" }, "Senha", senha),
+    h("label", { for: "senha" }, "Senha", h("span", { class: "senha-campo" }, senha, mostrar)),
     entrar);
-  return h("div", { class: "center" }, form);
+  form.addEventListener("submit", () => entrar.classList.add("ocupado"));
+  const ponto = (ic, titulo, texto) => h("li", {}, icone(ic), h("div", {}, h("strong", {}, titulo), h("span", {}, texto)));
+  return h("div", { class: "entrada" },
+    h("section", { class: "entrada-marca", "aria-label": "Sobre o ProvNOC" },
+      h("a", { class: "marca", href: "#/" }, logo(),
+        h("span", {}, h("span", { class: "brand" }, "ProvNOC"), h("span", { class: "brand-sub" }, "Gestão de rede para provedores"))),
+      h("div", {},
+        h("h2", {}, "Da falha ao chamado em um único fluxo."),
+        h("p", {}, "Monitoramento, topologia e chamados no mesmo lugar, para o NOC, o técnico de campo e o gestor."),
+        h("ul", { class: "entrada-lista" },
+          ponto("rede", "Causa raiz pela topologia", "Uma queda vira um chamado, não uma enxurrada de alertas dos equipamentos abaixo."),
+          ponto("pessoas", "Impacto em clientes", "Clientes afetados e prioridade calculados pelo ramo que caiu."),
+          ponto("pulso", "Coleta por ICMP e SNMP", "Na própria plataforma ou por um coletor dentro da rede do provedor."))),
+      h("p", { class: "entrada-rodape" }, "Acesso restrito. Tentativas de login são registradas.")),
+    h("div", { class: "entrada-form" }, form));
 }
 
 function telaErro(msg) {
   return h("div", { class: "center" }, h("div", { class: "card login-card" },
-    h("h2", {}, "Não foi possível carregar"), h("p", { class: "muted" }, msg),
-    botao("Tentar de novo", desenhar), botao("Sair", sair, "ghost")));
+    vazio("erro", "Não foi possível carregar", msg),
+    botao("Tentar de novo", desenhar, "primary", "restaurar"), botao("Sair", sair, "ghost", "sair")));
 }
 
 function barra(rotulo, pct, cor) {
   const preench = h("i", { class: "preench " + cor });
   preench.style.width = pct + "%";   // por CSSOM: a política de segurança bloqueia style inline
-  return h("div", { class: "barra" }, h("span", { class: "muted" }, rotulo),
+  return h("div", { class: "barra" }, h("span", {}, rotulo),
     h("div", { class: "trilho" }, preench));
 }
 
@@ -152,27 +306,35 @@ async function telaDashboard() {
   const base = (topo.find(n => n.parent === null) || {}).clients_total || 0;
   const afetados = ativos.reduce((s, i) => s + i.clients, 0);
   const pct = base ? Math.round(afetados * 100 / base) : 0;
-  const kpi = (rotulo, valor, cor = "") => h("div", { class: "card kpi" },
-    h("span", { class: "muted" }, rotulo), h("strong", { class: cor }, valor));
+  const kpi = (rotulo, valor, cor, ic, detalhe) => h("div", { class: "card kpi " + cor },
+    h("span", {}, rotulo), h("span", { class: "kpi-ic" }, icone(ic)), h("strong", {}, valor),
+    detalhe ? h("small", {}, detalhe) : null);
   const recentes = incs.slice().sort((a, b) => b.id - a.id).slice(0, 8);
   const lista = recentes.length
-    ? h("div", { class: "rolagem" }, tabelaIncidentes(recentes))
-    : h("p", { class: "muted" }, "Nenhum incidente registrado. A rede está operando normalmente.");
+    ? h("div", { class: "tabela-caixa" }, tabelaIncidentes(recentes))
+    : vazio("ok", "Nenhum incidente registrado", "A rede está operando normalmente.", "ok");
   const comparativo = met && met.alertas_em_incidentes > 0 ? h("div", { class: "card" },
-    h("h3", {}, "Com e sem correlação"),
+    h("div", { class: "card-cab" }, h("h3", {}, icone("camadas"), "Com e sem correlação")),
     h("p", { class: "muted" }, "Alertas que o NOC teria de tratar, contados como mudanças de estado para “fora do ar”."),
     barra("Sem correlação: " + met.alertas_em_incidentes + " alertas", 100, "bad"),
     barra("Com correlação: " + met.incidentes + " incidente(s)",
       Math.max(2, 100 * met.incidentes / met.alertas_em_incidentes), "ok"),
-    h("p", {}, "Redução de " + met.reducao_percentual.toLocaleString("pt-BR") + "% no volume a tratar")) : null;
+    h("p", { class: "destaque-num" }, h("strong", {}, met.reducao_percentual.toLocaleString("pt-BR") + "%"),
+      "a menos no volume a tratar")) : null;
   return shell("Visão geral da rede", total + " equipamentos monitorados", [], [
     h("div", { class: "grid kpis" },
-      kpi("Equipamentos online", online + " / " + total, online === total ? "ok" : "warn"),
-      kpi("Incidentes ativos", ativos.length, ativos.length ? "bad" : "ok"),
-      kpi("Clientes afetados", afetados + " de " + base + " (" + pct + "%)", afetados ? "bad" : "ok"),
-      kpi("Dependentes suprimidos", suprimidos, suprimidos ? "warn" : "ok")),
+      kpi("Equipamentos online", online + " / " + total, online === total ? "ok" : "warn", "servidor",
+        online === total ? "Todos respondendo" : (total - online) + " sem resposta"),
+      kpi("Incidentes ativos", ativos.length, ativos.length ? "bad" : "ok", "alerta",
+        ativos.length ? "Um por causa raiz" : "Nenhum chamado aberto"),
+      kpi("Clientes afetados", afetados + " de " + base, afetados ? "bad" : "ok", "pessoas", pct + "% da base"),
+      kpi("Dependentes suprimidos", suprimidos, suprimidos ? "warn" : "ok", "camadas",
+        suprimidos ? "Alertas evitados pela correlação" : "Nenhum alerta suprimido")),
     comparativo,
-    h("div", { class: "card" }, h("h3", {}, "Incidentes recentes"), lista),
+    h("div", { class: "card" },
+      h("div", { class: "card-cab" }, h("h3", {}, "Incidentes recentes"),
+        recentes.length ? h("a", { href: "#/incidentes" }, "Ver todos", icone("seta")) : null),
+      lista),
   ], "dashboard");
 }
 
@@ -184,7 +346,7 @@ function noArvore(n, filhos) {
   const suspeito = n.status === "up" && n.fail_streak > 0;
   const cor = n.role === "causa_raiz" ? "bad" : n.role === "suprimido" ? "warn" : suspeito ? "susp" : "ok";
   const caixa = h("div", { class: "node " + cor },
-    h("strong", {}, n.name),
+    h("strong", {}, h("a", { href: ligacao(n.name), title: "Ver detalhes de " + n.name }, n.name)),
     h("span", { class: "muted" }, TIPOS[n.type] || n.type),
     h("span", {}, n.clients_total + " clientes"),
     n.rtt_ms != null ? h("span", { class: "muted" }, "SNMP " + n.rtt_ms.toFixed(1) + " ms") : null,
@@ -217,40 +379,48 @@ async function telaTopologia() {
   const acoes = [];
   if (state.user.role === "noc") {
     const alvo = () => encodeURIComponent(state.alvo);
-    acoes.push(
+    acoes.push(h("div", { class: "simulacao", role: "group", "aria-label": "Simulação de falhas" },
+      h("span", { class: "rotulo" }, "Simulação"),
       h("select", { "aria-label": "Equipamento", onchange: ev => { state.alvo = ev.target.value; } },
         nomes.map(nm => h("option", { value: nm, selected: nm === state.alvo }, nm))),
       botao("Injetar falha", () => simular("/simulate/falha/" + alvo(),
-        "Falha injetada em " + state.alvo + ". Avance os ciclos."), "danger"),
-      botao("Avançar ciclo", () => simular("/simulate/ciclo", "Ciclo avançado")),
+        "Falha injetada em " + state.alvo + ". Avance os ciclos."), "danger", "raio"),
+      botao("Avançar ciclo", () => simular("/simulate/ciclo", "Ciclo avançado"), "primary", "avancar"),
       botao("Reparar falha", () => simular("/simulate/reparar/" + alvo(),
-        "Falha reparada em " + state.alvo + ". Avance os ciclos."), "ghost"),
-      botao("Restaurar tudo", () => simular("/simulate/restaurar", "Todos os equipamentos restaurados"), "ghost"));
+        "Falha reparada em " + state.alvo + ". Avance os ciclos."), "ghost", "reparar"),
+      botao("Restaurar tudo", () => simular("/simulate/restaurar", "Todos os equipamentos restaurados"), "ghost", "restaurar")));
   }
   const algum = topo.some(n => n.status === "down");
   const confirmando = topo.some(n => n.status === "up" && n.fail_streak > 0);
   const subtitulo = algum ? "Há equipamentos fora do ar"
     : confirmando ? "Falha em confirmação: avance os ciclos de coleta"
     : "Operação normal: todos os equipamentos online";
+  const raizes = filhos[""] || [];
   return shell("Topologia da rede", subtitulo, acoes, [
-      h("div", { class: "legenda" },
-        h("span", {}, h("i", { class: "ponto ok" }), "Online"),
-        h("span", {}, h("i", { class: "ponto susp" }), "Falha em confirmação (n/3)"),
-        h("span", {}, h("i", { class: "ponto bad" }), "Fora do ar (causa raiz)"),
-        h("span", {}, h("i", { class: "ponto warn" }), "Suprimido (pai fora do ar)")),
-      h("div", { class: "card rolagem" }, (filhos[""] || []).map(n => noArvore(n, filhos))),
+      h("div", { class: "card topo-card" },
+        h("div", { class: "card-cab" },
+          h("div", { class: "legenda" },
+            h("span", {}, h("i", { class: "ponto ok" }), "Online"),
+            h("span", {}, h("i", { class: "ponto susp" }), "Falha em confirmação (n/3)"),
+            h("span", {}, h("i", { class: "ponto bad" }), "Fora do ar (causa raiz)"),
+            h("span", {}, h("i", { class: "ponto warn" }), "Suprimido (pai fora do ar)")),
+          h("span", { class: "muted" }, topo.length + " equipamentos · clique no nome para ver detalhes")),
+        h("div", { class: "secao" }, raizes.length ? raizes.map(n => noArvore(n, filhos))
+          : vazio("rede", "Nenhum equipamento cadastrado",
+            "Cadastre a rede em Importar topologia (CSV ou Zabbix) para vê-la aqui."))),
     ], "topologia");
 }
 
 function tabelaIncidentes(lista) {
-  return h("table", { class: "tabela" },
+  return h("table", { class: "tabela cartoes" },
     h("thead", {}, h("tr", {}, ["Código", "Causa raiz", "Prioridade", "Clientes", "Suprimidos", "Status", "Atribuído a"]
-      .map(t => h("th", {}, t)))),
+      .map(t => h("th", { class: ["Clientes", "Suprimidos"].includes(t) ? "num" : false }, t)))),
     h("tbody", {}, lista.map(i => h("tr", { class: "clicavel", onclick: () => { location.hash = "#/incidente/" + i.id; } },
-      h("td", {}, h("a", { href: "#/incidente/" + i.id }, i.code)),
-      h("td", {}, i.root), h("td", {}, prioridadeChip(i.priority)),
-      h("td", {}, i.clients), h("td", {}, i.suppressed_count),
-      h("td", {}, statusChip(i.status)), h("td", {}, i.assigned_to)))));
+      celula("Código", h("a", { href: "#/incidente/" + i.id }, i.code)),
+      celula("Causa raiz", h("strong", {}, i.root)), celula("Prioridade", prioridadeChip(i.priority)),
+      Object.assign(celula("Clientes", i.clients), { className: "num" }),
+      Object.assign(celula("Suprimidos", i.suppressed_count), { className: "num" }),
+      celula("Status", statusChip(i.status)), celula("Atribuído a", i.assigned_to)))));
 }
 
 async function telaIncidentes() {
@@ -263,9 +433,17 @@ async function telaIncidentes() {
   const seletor = h("select", { "aria-label": "Filtro", onchange: ev => { state.filtro = ev.target.value; desenhar(); } },
     [["todos", "Todos"], ["ativos", "Ativos"], ["resolvidos", "Resolvidos"]]
       .map(([v, t]) => h("option", { value: v, selected: v === f }, t)));
+  const conta = s => todos.filter(i => (s === "ativos" ? ATIVOS.includes(i.status)
+    : ["resolved", "closed", "merged"].includes(i.status))).length;
   return shell("Incidentes", "Um incidente por causa raiz; prioridade calculada pelo impacto", [seletor],
-    h("div", { class: "card rolagem" },
-      lista.length ? tabelaIncidentes(lista) : h("p", { class: "muted" }, "Nenhum incidente neste filtro.")),
+    h("div", { class: "card" },
+      h("div", { class: "card-cab" }, h("h3", {}, lista.length + " incidente(s)"),
+        h("div", { class: "chips" }, chip(conta("ativos") + " ativos", conta("ativos") ? "bad" : "ok"),
+          chip(conta("resolvidos") + " resolvidos", "mute"))),
+      lista.length ? h("div", { class: "tabela-caixa" }, tabelaIncidentes(lista))
+        : vazio(f === "ativos" ? "ok" : "alerta", "Nenhum incidente neste filtro",
+          f === "ativos" ? "Não há chamados abertos agora." : "Troque o filtro para ver outros incidentes.",
+          f === "ativos" ? "ok" : "")),
     "incidentes");
 }
 
@@ -281,16 +459,19 @@ function painelAcoes(d) {
   const papel = state.user.role;
   const botoes = [];
   if (["noc", "tecnico"].includes(papel)) {
-    for (const s of TRANSICOES[d.status] || []) botoes.push(botao(ROTULO_ACAO[s], () => alterarChamado(d.id, { status: s })));
+    for (const s of TRANSICOES[d.status] || []) {
+      botoes.push(botao(ROTULO_ACAO[s], () => alterarChamado(d.id, { status: s }), "primary",
+        s === "resolved" ? "check" : s === "closed" ? "arquivo" : s === "waiting" ? "relogio" : "seta"));
+    }
   }
   if (["noc", "gestor"].includes(papel) && ATIVOS.includes(d.status)) {
     for (const a of ["NOC", "Técnico de campo"]) {
-      if (a !== d.assigned_to) botoes.push(botao("Atribuir a " + a, () => alterarChamado(d.id, { assigned_to: a }), "ghost"));
+      if (a !== d.assigned_to) botoes.push(botao("Atribuir a " + a, () => alterarChamado(d.id, { assigned_to: a }), "ghost", "pessoas"));
     }
   }
   return h("div", { class: "card" }, h("h3", {}, "Ações"),
-    h("div", { class: "chips" }, botoes.length ? botoes
-      : h("p", { class: "muted" }, "Sem ações disponíveis para o seu perfil neste estado.")));
+    botoes.length ? h("div", { class: "chips" }, botoes)
+      : h("p", { class: "muted" }, "Sem ações disponíveis para o seu perfil neste estado."));
 }
 
 async function telaIncidente(id) {
@@ -300,11 +481,14 @@ async function telaIncidente(id) {
     const afetadas = d.affected.length;
     return shell(d.code + " · " + d.root.name,
       d.merged_into ? "Unido ao " + d.merged_into : "Aberto em " + quando(d.opened_at),
-      [h("a", { class: "btn ghost", href: "#/incidentes" }, "← Incidentes")], [
+      [h("a", { class: "btn", href: "#/incidentes" }, icone("voltar"), "Incidentes")], [
+        h("div", { class: "chips" }, statusChip(d.status), prioridadeChip(d.priority),
+          chip(d.clients + " clientes afetados", d.clients && ATIVOS.includes(d.status) ? "bad" : "mute"),
+          chip("Atribuído a " + d.assigned_to, "info")),
         h("div", { class: "grid cols" },
           h("div", { class: "card" }, h("h3", {}, "Causa raiz"),
             h("dl", { class: "info" },
-              h("dt", {}, "Equipamento"), h("dd", {}, d.root.name),
+              h("dt", {}, "Equipamento"), h("dd", {}, h("a", { href: ligacao(d.root.name) }, d.root.name)),
               h("dt", {}, "Tipo"), h("dd", {}, TIPOS[d.root.type] || d.root.type),
               h("dt", {}, "Pai"), h("dd", {}, d.root.parent
                 ? d.root.parent + " (" + (ESTADO_EQ[d.root.parent_status] || "—") + ")" : "sem pai"))),
@@ -327,8 +511,9 @@ async function telaIncidente(id) {
   } catch (e) {
     if (!state.user) throw e;
     return shell("Incidente", "", [], h("div", { class: "card" },
-      h("div", { class: "notice bad", role: "alert" }, e.message),
-      h("p", {}, h("a", { href: "#/incidentes" }, "← Voltar para a lista"))), "incidentes");
+      vazio("erro", "Não foi possível abrir o incidente", e.message),
+      h("div", { class: "chips" }, h("a", { class: "btn", href: "#/incidentes" }, icone("voltar"), "Voltar para a lista"))),
+      "incidentes");
   }
 }
 
@@ -341,42 +526,53 @@ async function editarUsuario(id, corpo) {
 async function telaUsuarios() {
   const [usuarios, log] = await Promise.all([api("/users"), api("/audit?limit=50")]);
   const campo = {
-    u: h("input", { id: "n-usuario", required: "", pattern: "[a-z0-9._-]{3,30}", autocomplete: "off", title: "3 a 30 caracteres: a-z, 0-9, ponto, _ e -" }),
+    u: h("input", { id: "n-usuario", required: "", pattern: "[a-z0-9._\\-]{3,30}", autocomplete: "off", title: "3 a 30 caracteres: a-z, 0-9, ponto, _ e -" }),
     n: h("input", { id: "n-nome", required: "", minlength: "2", maxlength: "100", autocomplete: "off" }),
     s: h("input", { id: "n-senha", type: "password", required: "", minlength: "12", maxlength: "128", autocomplete: "new-password" }),
     p: h("select", { id: "n-perfil" }, Object.entries(PERFIL).map(([v, t]) => h("option", { value: v }, t))),
   };
   const form = h("form", { class: "card form", onsubmit: async ev => {
       ev.preventDefault();
+      const enviar = ev.target.querySelector("[type=submit]");
+      enviar.disabled = true;
+      enviar.classList.add("ocupado");
       try {
         await api("/users", { method: "POST", json: { username: campo.u.value.trim(),
           name: campo.n.value.trim(), password: campo.s.value, role: campo.p.value } });
-        toast("Usuário criado.", "ok");
+        toast("Usuário " + campo.u.value.trim() + " criado.", "ok");
         desenhar();
       } catch (e) { toast(e.message); }
+      finally { enviar.disabled = false; enviar.classList.remove("ocupado"); }
     } },
-    h("label", { for: "n-usuario" }, "Usuário", campo.u),
-    h("label", { for: "n-nome" }, "Nome", campo.n),
-    h("label", { for: "n-senha" }, "Senha (mínimo 12)", campo.s),
-    h("label", { for: "n-perfil" }, "Perfil", campo.p),
-    h("button", { class: "btn primary", type: "submit" }, "Criar usuário"));
-  const tUsuarios = h("table", { class: "tabela" },
+    h("div", { class: "form-cab" }, h("h3", {}, "Novo usuário"),
+      h("p", { class: "muted" }, "O perfil define o que a pessoa vê e pode alterar. A senha não é mostrada depois.")),
+    h("label", { for: "n-usuario" }, "Usuário", campo.u, h("span", { class: "dica" }, "3 a 30 caracteres: a-z, 0-9, ponto, _ e -")),
+    h("label", { for: "n-nome" }, "Nome", campo.n, h("span", { class: "dica" }, "Como aparece nos chamados")),
+    h("label", { for: "n-senha" }, "Senha", campo.s, h("span", { class: "dica" }, "Mínimo de 12 caracteres")),
+    h("label", { for: "n-perfil" }, "Perfil", campo.p, h("span", { class: "dica" }, "NOC, técnico de campo ou gestor")),
+    h("div", { class: "form-fim" }, h("button", { class: "btn primary", type: "submit" }, icone("mais"), "Criar usuário")));
+  const tUsuarios = h("table", { class: "tabela cartoes" },
     h("thead", {}, h("tr", {}, ["Usuário", "Nome", "Perfil", "Ativo", "Último acesso", ""].map(t => h("th", {}, t)))),
     h("tbody", {}, usuarios.map(u => h("tr", {},
-      h("td", {}, u.username), h("td", {}, u.name),
-      h("td", {}, h("select", { "aria-label": "Perfil de " + u.username, onchange: ev => editarUsuario(u.id, { role: ev.target.value }) },
+      celula("Usuário", h("span", { class: "mono" }, u.username)), celula("Nome", h("strong", {}, u.name)),
+      celula("Perfil", h("select", { "aria-label": "Perfil de " + u.username, onchange: ev => editarUsuario(u.id, { role: ev.target.value }) },
         Object.entries(PERFIL).map(([v, t]) => h("option", { value: v, selected: v === u.role }, t)))),
-      h("td", {}, chip(u.active ? "Ativo" : "Inativo", u.active ? "ok" : "mute")),
-      h("td", {}, quando(u.last_login_at)),
-      h("td", {}, botao(u.active ? "Desativar" : "Ativar", () => editarUsuario(u.id, { active: !u.active }), "ghost"))))));
-  const tLog = h("table", { class: "tabela" },
+      celula("Ativo", chip(u.active ? "Ativo" : "Inativo", u.active ? "ok" : "mute")),
+      celula("Último acesso", quando(u.last_login_at)),
+      celula("", botao(u.active ? "Desativar" : "Ativar", () => editarUsuario(u.id, { active: !u.active }), "ghost"))))));
+  const tLog = h("table", { class: "tabela cartoes" },
     h("thead", {}, h("tr", {}, ["Data", "Usuário", "Ação", "Objeto", "Detalhe", "IP"].map(t => h("th", {}, t)))),
-    h("tbody", {}, log.map(a => h("tr", {}, h("td", {}, quando(a.at)), h("td", {}, a.username ?? "—"),
-      h("td", {}, a.action), h("td", {}, a.object ?? "—"), h("td", {}, a.detail ?? "—"), h("td", {}, a.ip ?? "—")))));
+    h("tbody", {}, log.map(a => h("tr", {}, celula("Data", quando(a.at)), celula("Usuário", a.username ?? "—"),
+      celula("Ação", h("span", { class: "mono" }, a.action)), celula("Objeto", a.object ?? "—"),
+      celula("Detalhe", a.detail ?? "—"), celula("IP", h("span", { class: "mono" }, a.ip ?? "—"))))));
   return shell("Usuários e perfis", "Controle de acesso por perfil (RBAC) com trilha de auditoria", [], [
     form,
-    h("div", { class: "card rolagem" }, h("h3", {}, "Usuários"), tUsuarios),
-    h("div", { class: "card rolagem" }, h("h3", {}, "Log de auditoria (últimos 50)"), tLog),
+    h("div", { class: "card" }, h("div", { class: "card-cab" }, h("h3", {}, icone("pessoas"), "Usuários"),
+      h("span", { class: "muted" }, usuarios.filter(u => u.active).length + " ativo(s) de " + usuarios.length)),
+      h("div", { class: "tabela-caixa" }, tUsuarios)),
+    h("div", { class: "card" }, h("div", { class: "card-cab" }, h("h3", {}, icone("escudo"), "Log de auditoria"),
+      h("span", { class: "muted" }, "Últimos 50 registros")),
+      log.length ? h("div", { class: "tabela-caixa" }, tLog) : vazio("escudo", "Nenhum registro ainda", "")),
   ], "usuarios");
 }
 
@@ -401,15 +597,15 @@ function lerArquivo(arquivo) {
 }
 
 function tabelaPrevia(p) {
-  return h("table", { class: "tabela" },
+  return h("table", { class: "tabela cartoes" },
     h("thead", {}, h("tr", {}, ["Linha", "Equipamento", "Ação", "Detalhes"].map(t => h("th", {}, t)))),
     h("tbody", {}, p.linhas.map(l => h("tr", {},
-      h("td", {}, l.linha), h("td", {}, l.nome || "—"),
-      h("td", {}, chip(ACAO[l.acao][0], ACAO[l.acao][1])),
-      h("td", {},
+      celula("Linha", l.linha), celula("Equipamento", h("strong", {}, l.nome || "—")),
+      celula("Ação", chip(ACAO[l.acao][0], ACAO[l.acao][1])),
+      celula("Detalhes", h("div", {},
         l.mudancas.map(m => h("div", {}, m)),
         l.erros.map(e => h("div", { class: "bad" }, e)),
-        l.avisos.map(a => h("div", { class: "warn" }, a)))))));
+        l.avisos.map(a => h("div", { class: "warn" }, a))))))));
 }
 
 function tabelaHistorico(lista) {
@@ -417,7 +613,7 @@ function tabelaHistorico(lista) {
     if (imp.desfeita_em) return chip("Desfeita por " + (imp.desfeita_por || "—"), "mute");
     if (!imp.desfazivel) return chip("Ativa", "info");
     if (state.desfazer !== imp.id) {
-      return botao("Desfazer", () => { state.desfazer = imp.id; desenhar(); }, "ghost");
+      return botao("Desfazer", () => { state.desfazer = imp.id; desenhar(); }, "ghost", "desfazer");
     }
     // confirmação na própria página: o segundo clique é que desfaz
     return h("div", { class: "actions" },
@@ -431,13 +627,13 @@ function tabelaHistorico(lista) {
       }, "danger"),
       botao("Cancelar", () => { state.desfazer = null; desenhar(); }, "ghost"));
   };
-  return h("table", { class: "tabela" },
+  return h("table", { class: "tabela cartoes" },
     h("thead", {}, h("tr", {}, ["#", "Quando", "Por", "Mudanças", "Equipamentos", ""].map(t => h("th", {}, t)))),
     h("tbody", {}, lista.map(imp => h("tr", {},
-      h("td", {}, imp.id), h("td", {}, quando(imp.em)), h("td", {}, imp.usuario || "—"),
-      h("td", {}, imp.criados + " criado(s), " + imp.atualizados + " atualizado(s)"),
-      h("td", {}, imp.equipamentos.join(", ")),
-      h("td", {}, acao(imp))))));
+      celula("#", imp.id), celula("Quando", quando(imp.em)), celula("Por", imp.usuario || "—"),
+      celula("Mudanças", imp.criados + " criado(s), " + imp.atualizados + " atualizado(s)"),
+      celula("Equipamentos", imp.equipamentos.join(", ")),
+      celula("", acao(imp))))));
 }
 
 async function telaImportar() {
@@ -461,8 +657,8 @@ async function telaImportar() {
     if (!state.csv.trim()) { toast("Cole ou escolha um CSV primeiro."); return; }
     try { state.previa = await api("/topology/import/preview", { method: "POST", json: { conteudo: state.csv } }); }
     catch (e) { toast(e.message); }
-    desenhar();
-  });
+    await desenhar();
+  }, "primary", "buscar");
   const buscarZabbix = zbx.configurado ? botao("Buscar do Zabbix", async () => {
     try {
       const r = await api("/topology/import/zabbix/preview", { method: "POST" });
@@ -472,11 +668,13 @@ async function telaImportar() {
       state.ignorados = r.ignorados;
       toast(r.hosts + " host(s) lidos do Zabbix" + (zbx.grupo ? " (grupo " + zbx.grupo + ")" : "") + ".", "ok");
     } catch (e) { toast(e.message); }
-    desenhar();
-  }, "ghost") : null;
+    await desenhar();
+  }, "", "banco") : null;
   const confirmar = h("button", { id: "confirmar", class: "btn primary", type: "button",
     disabled: p && p.valido ? false : "",
     onclick: async () => {
+      confirmar.disabled = true;
+      confirmar.classList.add("ocupado");
       try {
         const r = await api("/topology/import", { method: "POST", json: { conteudo: state.csv, origem: state.origem } });
         toast(r.criados + " criado(s), " + r.atualizados + " atualizado(s).", "ok");
@@ -486,33 +684,39 @@ async function telaImportar() {
         state.ignorados = null;
         location.hash = "#/topologia";
       } catch (e) { toast(e.message); state.previa = null; desenhar(); }
-    } }, "Confirmar importação");
-  const analise = p ? h("div", { class: "card rolagem" }, h("h3", {}, "2. Análise"),
-    h("div", { class: "chips" },
-      chip(p.resumo.criar + " a criar", "ok"), chip(p.resumo.atualizar + " a atualizar", "info"),
-      chip(p.resumo.igual + " sem mudança", "mute"),
-      p.resumo.erro ? chip(p.resumo.erro + " com erro", "bad") : null),
-    p.erros_globais.map(e => h("div", { class: "notice bad", role: "alert" }, e)),
-    state.origem === "zabbix" && state.ignorados && state.ignorados.length ? h("div", {},
-      h("p", { class: "warn" }, state.ignorados.length + " host(s) do Zabbix ficaram de fora:"),
-      state.ignorados.map(i => h("div", { class: "muted" }, i.host + ": " + i.motivo))) : null,
-    p.linhas.length ? tabelaPrevia(p) : null,
-    h("p", { class: p.valido ? "ok" : "bad" },
-      p.valido ? "Tudo certo: confirme para gravar." : "Corrija os erros e analise de novo. Nada foi gravado.")) : null;
+    } }, icone("check"), "Confirmar importação");
+  const aviso = (cor, ic, texto) => h("div", { class: "notice " + cor, role: cor === "bad" ? "alert" : false }, icone(ic), h("span", {}, texto));
+  const passo = (n, titulo) => h("h3", {}, h("span", { class: "passo", "aria-hidden": "true" }, n), titulo);
+  const analise = p ? h("div", { class: "card" },
+    h("div", { class: "card-cab" }, passo("2", "Análise"),
+      h("div", { class: "chips" },
+        chip(p.resumo.criar + " a criar", "ok"), chip(p.resumo.atualizar + " a atualizar", "info"),
+        chip(p.resumo.igual + " sem mudança", "mute"),
+        p.resumo.erro ? chip(p.resumo.erro + " com erro", "bad") : null)),
+    h("div", { class: "notices" },
+      p.valido ? aviso("ok", "ok", "Tudo certo: confirme para gravar.")
+        : aviso("bad", "erro", "Corrija os erros e analise de novo. Nada foi gravado."),
+      p.erros_globais.map(e => aviso("bad", "erro", e)),
+      state.origem === "zabbix" && state.ignorados && state.ignorados.length
+        ? h("div", { class: "notice warn" }, icone("alerta"), h("div", {},
+            h("strong", {}, state.ignorados.length + " host(s) do Zabbix ficaram de fora:"),
+            state.ignorados.map(i => h("div", {}, i.host + ": " + i.motivo)))) : null),
+    p.linhas.length ? h("div", { class: "tabela-caixa" }, tabelaPrevia(p)) : null) : null;
   return shell("Importar topologia", "Cadastre equipamentos por CSV, com análise antes de gravar", [], [
-    h("div", { class: "card" }, h("h3", {}, "1. Arquivo"),
+    h("div", { class: "card" }, passo("1", "Arquivo"),
       h("p", { class: "muted" }, "Colunas: nome, tipo, pai (obrigatórias); ip e clientes (opcionais). Separador vírgula ou ponto e vírgula. Tipos: router, pop, olt, cto, switch, radio. Clientes só em equipamentos sem filhos. Equipamentos que não estão no arquivo não são alterados."),
       zbx.configurado ? h("p", { class: "muted" }, "Do Zabbix: hosts com as tags provnoc:tipo e provnoc:pai (e provnoc:clientes, nas folhas). O IP vem da interface principal do host.") : null,
-      h("div", { class: "actions" }, arquivo,
-        botao("Usar exemplo", () => { state.csv = EXEMPLO; state.previa = null; state.origem = "csv"; state.ignorados = null; desenhar(); }, "ghost"),
+      h("div", { class: "actions secao" }, arquivo,
+        botao("Usar exemplo", () => { state.csv = EXEMPLO; state.previa = null; state.origem = "csv"; state.ignorados = null; desenhar(); }, "ghost", "arquivo"),
         buscarZabbix),
       area,
       h("div", { class: "actions" }, analisar, confirmar)),
     analise,
-    h("div", { class: "card rolagem" }, h("h3", {}, "3. Importações recentes"),
+    h("div", { class: "card" }, passo("3", "Importações recentes"),
       h("p", { class: "muted" }, "Só a importação mais recente pode ser desfeita. Desfazer apaga os equipamentos que ela criou e devolve os valores anteriores dos que ela alterou."),
-      historico === null ? h("div", { class: "notice bad", role: "alert" }, "Não foi possível carregar o histórico.")
-        : historico.length ? tabelaHistorico(historico) : h("p", { class: "muted" }, "Nenhuma importação registrada.")),
+      historico === null ? h("div", { class: "notices" }, aviso("bad", "erro", "Não foi possível carregar o histórico."))
+        : historico.length ? h("div", { class: "tabela-caixa" }, tabelaHistorico(historico))
+        : vazio("arquivo", "Nenhuma importação registrada", "As importações confirmadas aparecem aqui e a mais recente pode ser desfeita.")),
   ], "importar");
 }
 
@@ -520,17 +724,6 @@ const IF_TEXTO = { 1: "no ar", 2: "caída", 3: "em teste", 4: "desconhecida", 5:
                    6: "ausente", 7: "camada inferior caída" };
 const ESTADO_TEXTO = { up: "No ar", down: "Fora do ar", unknown: "Desconhecido" };
 const ESTADO_COR = { up: "ok", down: "bad", unknown: "mute" };
-const SVG_NS = "http://www.w3.org/2000/svg";
-
-function svg(tag, attrs = {}, ...filhos) {
-  const el = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
-  for (const f of filhos.flat()) {
-    if (f == null || f === false) continue;
-    el.append(f instanceof Node ? f : document.createTextNode(String(f)));
-  }
-  return el;
-}
 
 const hora = iso => new Date(iso).toLocaleTimeString("pt-BR");
 const ligacao = nome => "#/equipamento/" + encodeURIComponent(nome);
@@ -572,7 +765,7 @@ async function telaEquipamento(arg) {
   let nome = "";
   try { nome = decodeURIComponent(arg || ""); } catch { nome = ""; }
   if (!nome) return telaDashboard();
-  const voltar = h("a", { class: "btn ghost", href: "#/topologia" }, "← Topologia");
+  const voltar = h("a", { class: "btn", href: "#/topologia" }, icone("voltar"), "Topologia");
   let d, med;
   try {
     [d, med] = await Promise.all([
@@ -581,8 +774,7 @@ async function telaEquipamento(arg) {
   } catch (e) {
     if (!state.user) throw e;
     return shell("Equipamento", "", [voltar], h("div", { class: "card" },
-      h("div", { class: "notice bad", role: "alert" }, e.message),
-      h("p", {}, h("a", { href: "#/topologia" }, "← Voltar para a topologia"))), "topologia");
+      vazio("erro", "Não foi possível abrir o equipamento", e.message)), "topologia");
   }
   const ult = d.last || {};
   const rtts = med.map(m => m.rtt_ms).filter(v => v != null);
@@ -618,10 +810,11 @@ async function telaEquipamento(arg) {
     : [h("span", { class: "muted" }, "Nenhum (equipamento folha)")];
   const hier = h("div", { class: "card" }, h("h3", {}, "Hierarquia"),
     info([["Pai", d.parent ? h("a", { href: ligacao(d.parent) }, d.parent) : "— (raiz da rede)"]]),
-    h("p", { class: "muted" }, "Filhos diretos (" + d.children.length + ")"),
+    h("p", { class: "muted secao" }, "Filhos diretos (" + d.children.length + ")"),
     h("div", { class: "chips" }, filhos),
-    d.incident ? h("p", {}, "Incidente ativo: ", h("a", { href: "#/incidente/" + d.incident.id },
-      d.incident.code + " · " + d.incident.priority)) : null);
+    d.incident ? h("div", { class: "notices" }, h("div", { class: "notice bad" }, icone("alerta"),
+      h("span", {}, "Incidente ativo: ", h("a", { href: "#/incidente/" + d.incident.id },
+        d.incident.code + " · " + d.incident.priority)))) : null);
   const corpo = [];
   if (med.length) {
     corpo.push(graficoLatencia(med),
@@ -630,16 +823,18 @@ async function telaEquipamento(arg) {
         h("span", {}, h("i", { class: "ponto mu" }), "respondeu só ao ping"),
         h("span", {}, h("i", { class: "ponto bad" }), "sem resposta (" + semResposta + ")")),
       h("p", { class: "muted" }, resumo));
-    if (d.snmp_if_index) corpo.push(h("h3", {}, "Interface " + d.snmp_if_index), faixaInterface(med));
-    if (reinicioEm) corpo.push(h("p", { class: "warn" }, "O uptime diminuiu às " + hora(reinicioEm)
-      + ": o equipamento reiniciou (ou o contador deu a volta)."));
+    if (d.snmp_if_index) corpo.push(h("h3", { class: "secao" }, "Interface " + d.snmp_if_index), faixaInterface(med));
+    if (reinicioEm) corpo.push(h("div", { class: "notices" }, h("div", { class: "notice warn" }, icone("alerta"),
+      h("span", {}, "O uptime diminuiu às " + hora(reinicioEm) + ": o equipamento reiniciou (ou o contador deu a volta)."))));
   } else {
-    corpo.push(h("p", { class: "muted" }, "Ainda não há medições. Rode o coletor (python -m app.cli coletar) ou avance os ciclos."));
+    corpo.push(vazio("pulso", "Ainda não há medições",
+      "Rode o coletor (python -m app.cli coletar), ligue o agendador ou avance os ciclos."));
   }
   const metricas = h("div", { class: "card" },
-    h("h3", {}, "Tempo de resposta do SNMP · " + med.length + " medições mais recentes"), corpo);
+    h("div", { class: "card-cab" }, h("h3", {}, icone("pulso"), "Tempo de resposta do SNMP"),
+      h("span", { class: "muted" }, med.length + " medições mais recentes")), corpo);
   return shell(d.name, (TIPOS[d.type] || d.type) + " · " + (ESTADO_TEXTO[d.status] || d.status),
-    [voltar, d.incident ? h("a", { class: "btn primary", href: "#/incidente/" + d.incident.id }, "Ver " + d.incident.code) : null],
+    [voltar, d.incident ? h("a", { class: "btn primary", href: "#/incidente/" + d.incident.id }, icone("alerta"), "Ver " + d.incident.code) : null],
     [h("div", { class: "grid cols" }, ident, hier), metricas], "topologia");
 }
 
@@ -657,28 +852,44 @@ function telaPorRota(nome, arg) {
 }
 
 let sequencia = 0;
-async function desenhar() {
+let rotaAnterior = null;
+// silencioso === true: atualização automática ou troca de tema (sem barra de progresso
+// e sem voltar ao topo da página)
+async function desenhar(silencioso = false) {
   const minha = ++sequencia;
-  if (!state.user) {
-    try { state.user = await api("/me"); }
-    catch (e) {
-      if (minha === sequencia) raiz.replaceChildren(telaLogin(e.status === 401 ? "" : e.message));
-      return;
-    }
-  }
+  const rota = location.hash;
+  const navegou = silencioso !== true && rota !== rotaAnterior;
+  if (silencioso !== true) document.body.classList.add("carregando");
   try {
-    const [, nome = "dashboard", arg] = location.hash.split("/");
-    const tela = await telaPorRota(nome, arg);
-    if (minha === sequencia) raiz.replaceChildren(tela);
-  } catch (e) {
-    if (minha === sequencia && state.user) raiz.replaceChildren(telaErro(e.message));
+    if (!state.user) {
+      try { state.user = await api("/me"); }
+      catch (e) {
+        if (minha === sequencia) raiz.replaceChildren(telaLogin(e.status === 401 ? "" : e.message));
+        return;
+      }
+    }
+    try {
+      const [, nome = "dashboard", arg] = rota.split("/");
+      const tela = await telaPorRota(nome, arg);
+      if (minha === sequencia) {
+        raiz.replaceChildren(tela);
+        rotaAnterior = rota;
+        if (navegou) window.scrollTo(0, 0);
+      }
+    } catch (e) {
+      if (minha === sequencia && state.user) raiz.replaceChildren(telaErro(e.message));
+    }
+  } finally {
+    if (minha === sequencia) document.body.classList.remove("carregando");
   }
 }
 
-window.addEventListener("hashchange", desenhar);
+window.addEventListener("hashchange", () => desenhar());
 setInterval(() => {
   const digitando = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement && document.activeElement.tagName);
-  if (!state.user || document.hidden || digitando || location.hash.startsWith("#/usuarios") || location.hash.startsWith("#/importar")) return;
-  desenhar();
+  const menuAberto = document.querySelector(".layout.aberto");
+  if (!state.user || document.hidden || digitando || menuAberto
+      || location.hash.startsWith("#/usuarios") || location.hash.startsWith("#/importar")) return;
+  desenhar(true);
 }, 10000);
 desenhar();
