@@ -18,10 +18,10 @@ O agente roda dentro da rede do provedor, mede por ICMP e SNMP e envia os lotes 
 1. Gere um certificado de laboratório (Git Bash), dentro de `backend/`:
    `openssl req -x509 -newkey rsa:2048 -nodes -days 30 -keyout key.pem -out cert.pem -subj "//CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"`
 2. Suba a API com HTTPS: `uvicorn app.main:app --port 8443 --ssl-keyfile key.pem --ssl-certfile cert.pem`
-3. Como gestor, registre o coletor em `POST /collectors/register` com `{"nome": "coletor-01"}`. O token aparece uma única vez.
+3. Como gestor, registre o coletor na tela **Coleta e coletores** (ou em `POST /collectors/register` com `{"nome": "coletor-01"}`). O token aparece uma única vez, junto com as linhas prontas do `agente.env`.
 4. Copie `agente.env.example` para `agente.env`, cole o token e rode: `python -m app.agente --env agente.env`
 
-O agente não usa o banco nem o `.env` da plataforma e recusa `http://` fora do localhost. Lotes com mais de 120 s de diferença no relógio são recusados. `GET /collectors` mostra cada coletor como `ok`, `sem_sinal` (3 min sem lote), `nunca_enviou` ou `revogado`; `POST /collectors/{id}/revogar` derruba o token na hora.
+O agente não usa o banco nem o `.env` da plataforma e recusa `http://` fora do localhost. Lotes com mais de 120 s de diferença no relógio são recusados. A tela **Coleta e coletores** (NOC e gestor) mostra o agendador e a situação de cada coletor, e o dashboard avisa quando um coletor fica sem sinal. `GET /collectors` mostra cada coletor como `ok`, `sem_sinal` (3 min sem lote), `nunca_enviou` ou `revogado`; `POST /collectors/{id}/revogar` derruba o token na hora.
 
 ## SNMPv3
 

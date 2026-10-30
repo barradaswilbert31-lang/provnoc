@@ -112,6 +112,17 @@ function icone(nome, classe = "ic") {
 }
 
 const quando = iso => (iso ? new Date(iso).toLocaleString("pt-BR") : "—");
+
+// "há 3 min": tempo decorrido desde uma data da API
+function atras(iso) {
+  if (!iso) return "—";
+  const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  if (s < 10) return "agora";
+  if (s < 60) return "há " + s + " s";
+  if (s < 3600) return "há " + Math.floor(s / 60) + " min";
+  if (s < 86400) return "há " + Math.floor(s / 3600) + " h";
+  return "há " + Math.floor(s / 86400) + " d";
+}
 const chip = (texto, cor) => h("span", { class: "chip " + cor }, texto);
 const prioridadeChip = p => chip(p, p === "Crítica" ? "bad" : p === "Alta" ? "warn" : "info");
 const statusChip = s => chip(STATUS[s] || s, COR_STATUS[s] || "mute");
@@ -186,7 +197,9 @@ function shell(titulo, subtitulo, acoes, conteudo, ativo) {
   const operacao = [["dashboard", "Dashboard", "painel"], ["topologia", "Topologia", "rede"],
                     ["incidentes", "Incidentes", "alerta"]];
   const admin = [];
-  if (["noc", "gestor"].includes(state.user.role)) admin.push(["importar", "Importar topologia", "importar"]);
+  if (["noc", "gestor"].includes(state.user.role)) {
+    admin.push(["importar", "Importar topologia", "importar"], ["coletores", "Coleta e coletores", "pulso"]);
+  }
   if (state.user.role === "gestor") admin.push(["usuarios", "Usuários e perfis", "pessoas"]);
   const link = ([id, nome, ic]) => h("a", { href: "#/" + id, class: "nav" + (id === ativo ? " on" : ""),
     "aria-current": id === ativo ? "page" : false }, icone(ic), nome);
@@ -297,8 +310,15 @@ function barra(rotulo, pct, cor) {
 
 async function telaDashboard() {
   const pode = ["noc", "gestor"].includes(state.user.role);
-  const [topo, incs, met] = await Promise.all([api("/topology"), api("/incidents"),
-    pode ? api("/metrics/correlation") : Promise.resolve(null)]);
+  const [topo, incs, met, cols] = await Promise.all([api("/topology"), api("/incidents"),
+    pode ? api("/metrics/correlation") : Promise.resolve(null),
+    pode ? api("/collectors").catch(() => []) : Promise.resolve([])]);
+  const semSinal = cols.filter(c => c.situacao === "sem_sinal");
+  const avisoColeta = semSinal.length ? h("div", { class: "notice warn", role: "status" }, icone("alerta"),
+    h("span", {}, h("strong", {}, semSinal.length === 1 ? "Coletor sem sinal: " : semSinal.length + " coletores sem sinal: "),
+      semSinal.map(c => c.nome + " (último lote " + atras(c.ultimo_sinal) + ")").join(", ")
+      + ". É falha na coleta, e não na rede: os equipamentos medidos por ele podem estar desatualizados. ",
+      h("a", { href: "#/coletores" }, "Ver coletores"))) : null;
   const ativos = incs.filter(i => ATIVOS.includes(i.status));
   const total = topo.length;
   const online = topo.filter(n => n.status === "up").length;
@@ -322,6 +342,7 @@ async function telaDashboard() {
     h("p", { class: "destaque-num" }, h("strong", {}, met.reducao_percentual.toLocaleString("pt-BR") + "%"),
       "a menos no volume a tratar")) : null;
   return shell("Visão geral da rede", total + " equipamentos monitorados", [], [
+    avisoColeta,
     h("div", { class: "grid kpis" },
       kpi("Equipamentos online", online + " / " + total, online === total ? "ok" : "warn", "servidor",
         online === total ? "Todos respondendo" : (total - online) + " sem resposta"),
@@ -720,6 +741,131 @@ async function telaImportar() {
   ], "importar");
 }
 
+// ---------- coleta automática e coletores remotos ----------
+const SITUACAO = { ok: ["Recebendo", "ok"], sem_sinal: ["Sem sinal", "bad"], nunca_enviou: ["Nunca enviou", "warn"],
+                   revogado: ["Revogado", "mute"] };
+
+async function copiar(texto, alvo) {
+  try {
+    await navigator.clipboard.writeText(texto);
+    toast("Copiado para a área de transferência.", "ok");
+  } catch (e) {
+    // sem permissão de área de transferência (ex.: HTTP fora do localhost): seleciona o texto
+    const faixa = document.createRange();
+    faixa.selectNodeContents(alvo);
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(faixa);
+    toast("O navegador não deixou copiar sozinho: o texto está selecionado, aperte Ctrl+C.", "ok");
+  }
+}
+
+function painelToken(novo) {
+  const env = "PROVNOC_URL=" + location.origin + "\nPROVNOC_COLLECTOR_TOKEN=" + novo.token;
+  const codToken = h("code", { class: "segredo" }, novo.token);
+  const codEnv = h("pre", { class: "codigo" }, env);
+  return h("div", { class: "card destaque-card", role: "region", "aria-label": "Token do novo coletor" },
+    h("div", { class: "card-cab" }, h("h3", {}, icone("ok"), "Coletor " + novo.nome + " registrado")),
+    h("div", { class: "notices" }, h("div", { class: "notice warn" }, icone("alerta"),
+      h("span", {}, h("strong", {}, "Guarde o token agora. "),
+        "Ele não é mostrado de novo: o banco guarda só o hash. Se perder, revogue este coletor e registre outro."))),
+    h("p", { class: "rotulo-campo" }, "Token"),
+    h("div", { class: "copiavel" }, codToken, botao("Copiar", () => copiar(novo.token, codToken), "", "arquivo")),
+    h("p", { class: "rotulo-campo" }, "No agente.env do coletor"),
+    h("div", { class: "copiavel" }, codEnv, botao("Copiar", () => copiar(env, codEnv), "", "arquivo")),
+    h("p", { class: "muted" }, "Na máquina do coletor, dentro da rede do provedor: copie agente.env.example para agente.env, "
+      + "cole as linhas acima e rode python -m app.agente --env agente.env. Fora do localhost, o endereço precisa ser https://."),
+    h("div", { class: "chips" }, botao("Já guardei o token", () => { state.tokenNovo = null; desenhar(); }, "primary", "check")));
+}
+
+function tabelaColetores(lista, gestor) {
+  const acao = c => {
+    if (!gestor || c.situacao === "revogado") return c.revogado_em ? h("span", { class: "muted" }, "Revogado em " + quando(c.revogado_em)) : "";
+    if (state.revogar !== c.id) return botao("Revogar", () => { state.revogar = c.id; desenhar(true); }, "ghost", "fechar");
+    // confirmação na própria página: o segundo clique é que revoga
+    return h("div", { class: "actions" },
+      botao("Confirmar: revogar " + c.nome, async () => {
+        state.revogar = null;
+        try {
+          await api("/collectors/" + c.id + "/revogar", { method: "POST" });
+          toast("Coletor " + c.nome + " revogado: o token deixou de valer.", "ok");
+        } catch (e) { toast(e.message); }
+        await desenhar();
+      }, "danger"),
+      botao("Cancelar", () => { state.revogar = null; desenhar(true); }, "ghost"));
+  };
+  return h("table", { class: "tabela cartoes" },
+    h("thead", {}, h("tr", {}, ["Coletor", "Situação", "Último sinal", "Último IP", "Registrado em", ""].map(t => h("th", {}, t)))),
+    h("tbody", {}, lista.map(c => h("tr", {},
+      celula("Coletor", h("strong", { class: "mono" }, c.nome)),
+      celula("Situação", chip(...(SITUACAO[c.situacao] || [c.situacao, "mute"]))),
+      celula("Último sinal", h("span", { title: quando(c.ultimo_sinal) }, atras(c.ultimo_sinal))),
+      celula("Último IP", h("span", { class: "mono" }, c.ultimo_ip || "—")),
+      celula("Registrado em", quando(c.criado_em)),
+      celula("", acao(c))))));
+}
+
+async function telaColetores() {
+  const gestor = state.user.role === "gestor";
+  const [ag, lista] = await Promise.all([api("/scheduler"), api("/collectors")]);
+  const ativos = lista.filter(c => c.situacao !== "revogado");
+  const conta = s => lista.filter(c => c.situacao === s).length;
+  const info = linhas => h("dl", { class: "info" }, linhas.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
+  const agendador = h("div", { class: "card" },
+    h("div", { class: "card-cab" }, h("h3", {}, icone("relogio"), "Coleta automática"),
+      ag.ativo ? chip("Ligada", "ok") : chip("Desligada", "mute")),
+    ag.ativo ? [
+      info([
+        ["Modo", ag.modo === "simulacao" ? "Simulação (laboratório)" : "Coleta na rede (ICMP e SNMP)"],
+        ["Intervalo", "a cada " + ag.intervalo + " s"],
+        ["Ciclos", ag.ciclos + " feitos · " + ag.pulados + " pulados · " + ag.falhas + " com falha"],
+        ["Último ciclo", h("span", { title: quando(ag.ultimo_ciclo) }, atras(ag.ultimo_ciclo))],
+        ["Retenção", ag.retencao_dias ? "medições com mais de " + ag.retencao_dias + " dias são apagadas" : "desligada"],
+        ["Última limpeza", ag.ultima_limpeza ? quando(ag.ultima_limpeza) : "ainda não rodou"],
+      ]),
+      ag.ultimo_erro ? h("div", { class: "notices" }, h("div", { class: "notice bad" }, icone("erro"),
+        h("span", {}, "Erro no último ciclo: " + ag.ultimo_erro))) : null]
+      : h("p", { class: "muted" }, "Os ciclos não rodam sozinhos. Para ligar, use SCHEDULER_ENABLED=true no .env da plataforma "
+        + "e reinicie a API. Sem isso, a coleta roda pelo comando python -m app.cli coletar ou pelos coletores remotos."));
+  const form = gestor ? h("form", { class: "form", onsubmit: async ev => {
+      ev.preventDefault();
+      const enviar = ev.target.querySelector("[type=submit]");
+      const campo = ev.target.querySelector("#c-nome");
+      enviar.disabled = true;
+      enviar.classList.add("ocupado");
+      try {
+        const r = await api("/collectors/register", { method: "POST", json: { nome: campo.value.trim() } });
+        state.tokenNovo = { nome: r.nome, token: r.token };
+        toast("Coletor " + r.nome + " registrado.", "ok");
+        await desenhar();
+      } catch (e) { toast(e.message); }
+      finally { enviar.disabled = false; enviar.classList.remove("ocupado"); }
+    } },
+    h("label", { for: "c-nome" }, "Nome do novo coletor",
+      h("input", { id: "c-nome", required: "", pattern: "[a-z0-9][a-z0-9._\\-]{2,29}", maxlength: "30",
+                   autocomplete: "off", spellcheck: "false", placeholder: "ex.: pop-centro",
+                   title: "3 a 30 caracteres: a-z, 0-9, ponto, _ e -; começa com letra ou número" }),
+      h("span", { class: "dica" }, "3 a 30 caracteres: a-z, 0-9, ponto, _ e -. Ex.: o nome do POP onde ele fica.")),
+    h("div", { class: "form-acao" }, h("button", { class: "btn primary", type: "submit" }, icone("mais"), "Registrar coletor")))
+    : null;
+  const coletores = h("div", { class: "card" },
+    h("div", { class: "card-cab" }, h("h3", {}, icone("servidor"), "Coletores remotos"),
+      lista.length ? h("div", { class: "chips" },
+        chip(conta("ok") + " recebendo", conta("ok") ? "ok" : "mute"),
+        conta("sem_sinal") ? chip(conta("sem_sinal") + " sem sinal", "bad") : null,
+        conta("nunca_enviou") ? chip(conta("nunca_enviou") + " nunca enviou", "warn") : null) : null),
+    h("p", { class: "muted" }, "O agente roda dentro da rede do provedor, mede por ICMP e SNMP e envia lotes por HTTPS. "
+      + "“Sem sinal” significa 3 minutos sem lote: falha na coleta, e não na rede."),
+    form ? h("div", { class: "secao" }, form) : null,
+    lista.length ? h("div", { class: "tabela-caixa" }, tabelaColetores(lista, gestor))
+      : vazio("servidor", "Nenhum coletor registrado",
+        gestor ? "Registre um coletor acima para receber medições de dentro da rede do provedor."
+          : "O gestor registra os coletores. Enquanto isso, a coleta roda na própria plataforma."));
+  return shell("Coleta e coletores", ativos.length
+      ? ativos.length + " coletor(es) remoto(s) ativo(s)" : "Ciclos de coleta e coletores remotos", [],
+    [state.tokenNovo && gestor ? painelToken(state.tokenNovo) : null, agendador, coletores], "coletores");
+}
+
 const IF_TEXTO = { 1: "no ar", 2: "caída", 3: "em teste", 4: "desconhecida", 5: "dormente",
                    6: "ausente", 7: "camada inferior caída" };
 const ESTADO_TEXTO = { up: "No ar", down: "Fora do ar", unknown: "Desconhecido" };
@@ -847,6 +993,7 @@ function telaPorRota(nome, arg) {
     case "usuarios": return state.user.role === "gestor" ? telaUsuarios() : telaDashboard();
     case "importar": return ["noc", "gestor"].includes(state.user.role) ? telaImportar() : telaDashboard();
     case "equipamento": return telaEquipamento(arg);
+    case "coletores": return ["noc", "gestor"].includes(state.user.role) ? telaColetores() : telaDashboard();
     default: return telaDashboard();
   }
 }
@@ -870,6 +1017,7 @@ async function desenhar(silencioso = false) {
     }
     try {
       const [, nome = "dashboard", arg] = rota.split("/");
+      if (nome !== "coletores") { state.tokenNovo = null; state.revogar = null; }   // o token não fica na memória
       const tela = await telaPorRota(nome, arg);
       if (minha === sequencia) {
         raiz.replaceChildren(tela);
@@ -888,7 +1036,7 @@ window.addEventListener("hashchange", () => desenhar());
 setInterval(() => {
   const digitando = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement && document.activeElement.tagName);
   const menuAberto = document.querySelector(".layout.aberto");
-  if (!state.user || document.hidden || digitando || menuAberto
+  if (!state.user || document.hidden || digitando || menuAberto || state.tokenNovo || state.revogar
       || location.hash.startsWith("#/usuarios") || location.hash.startsWith("#/importar")) return;
   desenhar(true);
 }, 10000);
