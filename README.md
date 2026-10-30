@@ -22,3 +22,15 @@ O agente roda dentro da rede do provedor, mede por ICMP e SNMP e envia os lotes 
 4. Copie `agente.env.example` para `agente.env`, cole o token e rode: `python -m app.agente --env agente.env`
 
 O agente não usa o banco nem o `.env` da plataforma e recusa `http://` fora do localhost. Lotes com mais de 120 s de diferença no relógio são recusados. `GET /collectors` mostra cada coletor como `ok`, `sem_sinal` (3 min sem lote), `nunca_enviou` ou `revogado`; `POST /collectors/{id}/revogar` derruba o token na hora.
+
+## SNMPv3
+
+O coletor (local ou remoto) e o agente simulado falam SNMPv3 no nível **authNoPriv**: cada mensagem é assinada com HMAC-SHA ou HMAC-SHA-256 (RFC 3414 e RFC 7860), e a senha nunca trafega. O conteúdo das respostas não é criptografado (authPriv/AES fica para depois).
+
+No `.env` (ou no `agente.env`): `SNMP_VERSION=3`, `SNMP_USER`, `SNMP_AUTH_PROTOCOL` (`SHA` ou `SHA-256`) e `SNMP_AUTH_PASSWORD` (12 caracteres ou mais). No equipamento, crie um usuário somente leitura com o nível `auth` e restrinja o acesso ao IP do coletor.
+
+Para testar contra o net-snmp de verdade, suba um `snmpd` em contêiner (usuários de teste `provnoc256`/SHA-256 e `provnocsha`/SHA); os testes de `tests/test_snmpv3.py` que dependem dele são pulados se ele não estiver no ar:
+
+```
+docker run -d --name provnoc-snmpd -p 127.0.0.1:1161:161/udp alpine:3.20 sh -c 'apk add --no-cache net-snmp net-snmp-tools >/dev/null && mkdir -p /var/lib/net-snmp && { echo agentAddress udp:161; echo sysName OLT-DOCKER; echo createUser provnoc256 SHA-256 senha-de-teste-256; echo createUser provnocsha SHA senha-de-teste-sha1; echo rouser provnoc256 auth; echo rouser provnocsha auth; } > /etc/snmp/snmpd.conf && exec snmpd -f -Lo -C -c /etc/snmp/snmpd.conf'
+```

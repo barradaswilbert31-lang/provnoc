@@ -13,6 +13,7 @@ _HASH = hash_password(SENHA_TESTE)  # calculado uma vez só, para os testes fica
 def sem_snmp_por_padrao(monkeypatch):
     """O .env do desenvolvedor pode ter SNMP ligado; os testes decidem por conta própria."""
     monkeypatch.setattr(settings, "snmp_community", None)
+    monkeypatch.setattr(settings, "snmp_version", "2c")
 
 
 def _apagar() -> None:

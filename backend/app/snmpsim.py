@@ -1,10 +1,11 @@
 """Agente SNMP simulado, para o laboratório (sem equipamento real).
 
-Responde a GET de SNMPv2c em Python puro. Cada equipamento do laboratório tem o próprio
+Responde a GET de SNMPv2c ou de SNMPv3 (authNoPriv), em Python puro. Cada equipamento do laboratório tem o próprio
 endereço de loopback (127.0.0.x), então há um socket por endereço, para a resposta sair
 do mesmo endereço consultado.
 
-Uso:  python -m app.snmpsim        (no .env: SNMP_COMMUNITY e SNMP_PORT, por exemplo 1161)
+Uso:  python -m app.snmpsim        (no .env: SNMP_PORT, por exemplo 1161, e SNMP_COMMUNITY ou
+                                   SNMP_VERSION=3 com SNMP_USER e SNMP_AUTH_PASSWORD)
 """
 import json
 import socket
@@ -13,7 +14,8 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from . import snmp
+from . import snmp, snmpv3
+from .snmpv3 import UsuarioV3
 
 ESTADO = Path(__file__).resolve().parent.parent / ".snmpsim.json"   # {"OLT-02": {"if_status": 2}}
 Valor = tuple  # ("int", n) | ("ticks", n) | ("gauge", n) | ("str", s) | None (= noSuchObject)
@@ -51,16 +53,65 @@ def responder(dados: bytes, comunidade: str, resolver: Callable[[str], Valor | N
                     + snmp.tlv(snmp.OCTETS, comunidade.encode()) + pdu)
 
 
+# ---------------- SNMPv3 ----------------
+def engine_id_lab(ip: str) -> bytes:
+    """engineID no formato da RFC 3411: empresa com o bit alto ligado, formato 4 (texto), texto."""
+    return (0x80000000 | 99999).to_bytes(4, "big") + b"" + f"provnoc-{ip}".encode()
+
+
+def responder_v3(dados: bytes, usuario: UsuarioV3, engine_id: bytes, boots: int, inicio: float,
+                 resolver: Callable[[str], Valor | None]) -> bytes | None:
+    """Como um snmpd com um único usuário em nível auth: descoberta, verificação e resposta assinada."""
+    try:
+        m = snmpv3.decodificar_v3(dados)
+    except snmp.SnmpError:
+        return None
+    if m["tipo_pdu"] != snmp.GET_REQUEST:
+        return None
+    tempo = int(time.monotonic() - inicio)
+    chave = snmpv3.chave_local(usuario, engine_id)
+
+    def report(oid: str, assinar: bool = False) -> bytes | None:
+        if not m["flags"] & snmpv3.FLAG_REPORTAVEL:
+            return None
+        vb = snmp.tlv(snmp.SEQUENCIA, snmp.codificar_oid(oid) + snmp.codificar_sem_sinal(snmp.COUNTER32, 1))
+        pdu = snmpv3.montar_pdu(snmp.REPORT, m["request_id"], vb)
+        if assinar:
+            return snmpv3.montar_v3(m["msg_id"], snmpv3.FLAG_AUTH, engine_id, boots, tempo, usuario.nome,
+                                    pdu, chave, usuario.protocolo)
+        return snmpv3.montar_v3(m["msg_id"], 0, engine_id, boots, tempo, m["usuario"], pdu)
+
+    if not m["engine_id"]:
+        return report(snmpv3.ENGINE_DESCONHECIDO)                 # descoberta
+    if m["usuario"] != usuario.nome.encode():
+        return report(snmpv3.USM_STATS + "3.0")
+    if m["engine_id"] != engine_id:
+        return report(snmpv3.ENGINE_DESCONHECIDO)
+    if not m["flags"] & snmpv3.FLAG_AUTH:
+        return report(snmpv3.USM_STATS + "1.0")
+    if not snmpv3.assinatura_confere(dados, m, chave, usuario.protocolo):
+        return report(snmpv3.USM_STATS + "5.0")
+    if m["boots"] != boots or abs(m["tempo"] - tempo) > snmpv3.JANELA:
+        return report(snmpv3.FORA_DA_JANELA, assinar=True)
+    varbinds = b"".join(snmp.tlv(snmp.SEQUENCIA, snmp.codificar_oid(oid) + codificar_valor(resolver(oid)))
+                        for oid, _ in m["varbinds"])
+    pdu = snmpv3.montar_pdu(snmp.GET_RESPONSE, m["request_id"], varbinds)
+    return snmpv3.montar_v3(m["msg_id"], snmpv3.FLAG_AUTH, engine_id, boots, tempo, usuario.nome,
+                            pdu, chave, usuario.protocolo)
+
+
 class Agente(threading.Thread):
     """Um agente em ip:porta (porta 0 escolhe uma livre; veja .porta)."""
 
-    def __init__(self, ip: str, porta: int, comunidade: str, resolver: Callable[[str], Valor | None]):
+    def __init__(self, ip: str, porta: int, credencial: "str | UsuarioV3",
+                 resolver: Callable[[str], Valor | None], boots: int = 1):
         super().__init__(daemon=True)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind((ip, porta))
         self.sock.settimeout(0.2)
         self.porta = self.sock.getsockname()[1]
-        self.comunidade, self.resolver = comunidade, resolver
+        self.credencial, self.resolver = credencial, resolver
+        self.engine_id, self.boots, self.inicio = engine_id_lab(ip), boots, time.monotonic()
         self._parar = threading.Event()
 
     def run(self) -> None:
@@ -73,7 +124,11 @@ class Agente(threading.Thread):
                 if self._parar.is_set():
                     return
                 continue   # ex.: ICMP de um cliente que sumiu (Windows)
-            resposta = responder(dados, self.comunidade, self.resolver)
+            if isinstance(self.credencial, UsuarioV3):
+                resposta = responder_v3(dados, self.credencial, self.engine_id, self.boots, self.inicio,
+                                        self.resolver)
+            else:
+                resposta = responder(dados, self.credencial, self.resolver)
             if resposta:
                 try:
                     self.sock.sendto(resposta, origem)
@@ -124,8 +179,10 @@ def main() -> None:
     from .config import settings
     from .db import engine
 
-    if not settings.snmp_community:
-        raise SystemExit("Defina SNMP_COMMUNITY (e SNMP_PORT, por exemplo 1161) no .env.")
+    credencial = settings.credencial_snmp
+    if not credencial:
+        raise SystemExit("Defina SNMP_PORT (por exemplo 1161) e SNMP_COMMUNITY, ou SNMP_VERSION=3 "
+                         "com SNMP_USER e SNMP_AUTH_PASSWORD, no .env.")
     with engine.connect() as conn:
         alvos = conn.execute(text(
             "SELECT name, host(ip) AS ip FROM devices WHERE ip IS NOT NULL AND ip << '127.0.0.0/8'")).all()
@@ -133,7 +190,7 @@ def main() -> None:
         raise SystemExit("Nenhum equipamento com endereço 127.0.0.x. Rode: python -m app.cli lab preparar")
     inicio, agentes = time.time(), []
     for a in alvos:
-        agentes.append(Agente(a.ip, settings.snmp_port, settings.snmp_community,
+        agentes.append(Agente(a.ip, settings.snmp_port, credencial,
                               resolver_do_equipamento(a.name, inicio)))
         agentes[-1].start()
         print(f"agente SNMP de {a.name} em {a.ip}:{settings.snmp_port}")
