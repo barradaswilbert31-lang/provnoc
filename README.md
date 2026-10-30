@@ -34,3 +34,19 @@ Para testar contra o net-snmp de verdade, suba um `snmpd` em contêiner (usuári
 ```
 docker run -d --name provnoc-snmpd -p 127.0.0.1:1161:161/udp alpine:3.20 sh -c 'apk add --no-cache net-snmp net-snmp-tools >/dev/null && mkdir -p /var/lib/net-snmp && { echo agentAddress udp:161; echo sysName OLT-DOCKER; echo createUser provnoc256 SHA-256 senha-de-teste-256; echo createUser provnocsha SHA senha-de-teste-sha1; echo rouser provnoc256 auth; echo rouser provnocsha auth; } > /etc/snmp/snmpd.conf && exec snmpd -f -Lo -C -c /etc/snmp/snmpd.conf'
 ```
+
+## Importação pelo Zabbix
+
+A tela "Importar topologia" ganha o botão **Buscar do Zabbix** quando `ZABBIX_URL` e `ZABBIX_TOKEN` estão no `.env`. O ProvNOC só lê (`host.get`); a importação segue o mesmo caminho do CSV: análise antes de gravar, tudo ou nada, auditoria e desfazer.
+
+O Zabbix não guarda a hierarquia da rede, então ela vem de tags em cada host:
+
+| Tag | Valor |
+|---|---|
+| `provnoc:tipo` | `router`, `pop`, `olt`, `cto`, `switch` ou `radio` (obrigatória) |
+| `provnoc:pai` | nome técnico (host) do pai; vazio = raiz |
+| `provnoc:clientes` | número de clientes (só nas folhas) |
+
+O IP vem da interface principal do host (SNMP de preferência). Tag ausente não apaga dado: para um equipamento que já existe, vale o pai, o IP e os clientes atuais. Ficam de fora, com o motivo na tela, hosts sem `provnoc:tipo`, hosts novos sem `provnoc:pai` e hosts desativados.
+
+No Zabbix, crie um token de API (Usuários → Tokens de API) para um usuário com permissão só de leitura nos grupos que interessam. `ZABBIX_GROUP` limita a leitura a um grupo; `ZABBIX_CA_FILE` aceita um certificado próprio. `http://` só é aceito para localhost.

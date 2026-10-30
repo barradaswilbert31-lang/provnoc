@@ -20,9 +20,9 @@ from .incidents import _evento, codigo, historico, listar, metricas, sync_incide
 from .repository import load_rede, restore_all, save_status
 from .security import DUMMY_HASH, create_token, hash_password, verify_password
 from .cycle import DOWN_AFTER, inject_fault, repair_fault, run_cycle, streaks
-from .topology_import import (DesfazerRecusado, ImportacaoInexistente, ImportacaoInvalida, desfazer,
-                              importar, listar_importacoes, previa)
-from . import remoto
+from .topology_import import (DesfazerRecusado, ImportacaoInexistente, ImportacaoInvalida,
+                              carregar_existentes, desfazer, importar, listar_importacoes, previa)
+from . import remoto, zabbix
 import logging
 from contextlib import asynccontextmanager
 
@@ -112,6 +112,7 @@ class EditaUsuario(BaseModel):
 
 class Importacao(BaseModel):
     conteudo: str = Field(min_length=1, max_length=262144)
+    origem: Literal["csv", "zabbix"] = "csv"   # só para a auditoria
 
 
 def _lista() -> list[dict]:
@@ -499,8 +500,31 @@ def importar_topologia(body: Importacao, request: Request,
     except ImportacaoInvalida:
         raise HTTPException(422, "O arquivo tem erros. Analise de novo e corrija antes de confirmar.")
     audit("topologia_importada", user.username, f"importação #{resumo['importacao'] or '-'}",
-          f"{resumo['criados']} criados, {resumo['atualizados']} atualizados", ip_de(request))
+          f"{body.origem}: {resumo['criados']} criados, {resumo['atualizados']} atualizados", ip_de(request))
     return resumo
+
+
+@app.get("/topology/import/zabbix")
+def zabbix_disponivel(user: Usuario = Depends(exigir("noc", "gestor"))):
+    return {"configurado": settings.zabbix_configurado, "grupo": settings.zabbix_group}
+
+
+@app.post("/topology/import/zabbix/preview")
+def previa_do_zabbix(request: Request, user: Usuario = Depends(exigir("noc", "gestor"))):
+    """Lê os hosts do Zabbix, monta o CSV e analisa, sem gravar. A gravação usa /topology/import."""
+    if not settings.zabbix_configurado:
+        raise HTTPException(503, "Zabbix não configurado: defina ZABBIX_URL e ZABBIX_TOKEN no .env")
+    try:
+        cliente = zabbix.ClienteZabbix(settings.zabbix_url, settings.zabbix_token.get_secret_value(),
+                                       settings.zabbix_ca_file)
+        hosts = cliente.hosts(settings.zabbix_group)
+        with engine.connect() as conn:
+            conteudo, ignorados = zabbix.para_csv(hosts, carregar_existentes(conn))
+    except (zabbix.ZabbixErro, ValueError, OSError) as e:
+        audit("zabbix_falhou", user.username, "zabbix", str(e)[:200], ip_de(request))
+        raise HTTPException(502, f"Não foi possível ler o Zabbix: {e}")
+    return {"conteudo": conteudo, "ignorados": ignorados, "hosts": len(hosts),
+            "previa": previa(engine, conteudo)}
 
 
 @app.get("/topology/imports")

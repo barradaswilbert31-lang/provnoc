@@ -3,6 +3,7 @@ from typing import Literal
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from .agente import validar_url
 from .sondas import comunidade_valida, credencial_snmp
 
 
@@ -23,6 +24,22 @@ class Settings(BaseSettings):
     scheduler_mode: str = "coleta"        # "coleta" (rede real) ou "simulacao" (laboratório)
     scheduler_interval: int = 60          # segundos entre o início de um ciclo e o do próximo
     retention_days: int = 30              # 0 desliga a limpeza automática
+    zabbix_url: str | None = None         # importação de topologia pelo Zabbix (somente leitura)
+    zabbix_token: SecretStr | None = None
+    zabbix_group: str | None = None       # vazio: todos os hosts que o token enxerga
+    zabbix_ca_file: str | None = None     # certificado próprio do Zabbix, se não for de autoridade pública
+
+    @field_validator("zabbix_url")
+    @classmethod
+    def zabbix_https(cls, v: str | None) -> str | None:
+        if not v:
+            return None
+        validar_url(v)   # https://, ou http:// só para localhost
+        return v
+
+    @property
+    def zabbix_configurado(self) -> bool:
+        return bool(self.zabbix_url and self.zabbix_token and self.zabbix_token.get_secret_value())
 
     @field_validator("snmp_community")
     @classmethod

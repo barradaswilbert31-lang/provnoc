@@ -17,7 +17,8 @@ const ESTADO_EQ = { up: "online", down: "fora do ar", unknown: "desconhecido" };
 
 const raiz = document.getElementById("app");
 const state = { token: sessionStorage.getItem("provnoc_token"), user: null,
-                filtro: "todos", alvo: "OLT-02", csv: "", previa: null };
+                filtro: "todos", alvo: "OLT-02", csv: "", previa: null,
+                origem: "csv", ignorados: null };
 
 // ---------- utilitários ----------
 function h(tag, props = {}, ...filhos) {
@@ -381,7 +382,7 @@ const ACAO = { criar: ["Criar", "ok"], atualizar: ["Atualizar", "info"],
 
 function lerArquivo(arquivo) {
   if (arquivo.size > 262144) { toast("O arquivo passa de 256 KB."); return; }
-  const aplicar = txt => { state.csv = txt; state.previa = null; desenhar(); };
+  const aplicar = txt => { state.csv = txt; state.previa = null; state.origem = "csv"; state.ignorados = null; desenhar(); };
   const leitor = new FileReader();
   leitor.onload = () => {
     if (String(leitor.result).includes("\uFFFD")) {   // CSV salvo em ANSI pelo Excel: tenta de novo
@@ -439,11 +440,14 @@ async function telaImportar() {
   const p = state.previa;
   let historico = null;
   try { historico = await api("/topology/imports"); } catch (e) { historico = null; }
+  let zbx = { configurado: false };
+  try { zbx = await api("/topology/import/zabbix"); } catch (e) { /* sem Zabbix: o botão não aparece */ }
   const area = h("textarea", { class: "csv", rows: "9", spellcheck: "false",
     "aria-label": "Conteúdo do CSV", placeholder: "Cole o CSV aqui ou escolha um arquivo",
     oninput: ev => {
       state.csv = ev.target.value;
       state.previa = null;
+      state.origem = "csv";   // editado à mão: deixa de ser o que veio do Zabbix
       const b = document.getElementById("confirmar");
       if (b) b.disabled = true;
     } }, state.csv);
@@ -455,14 +459,27 @@ async function telaImportar() {
     catch (e) { toast(e.message); }
     desenhar();
   });
+  const buscarZabbix = zbx.configurado ? botao("Buscar do Zabbix", async () => {
+    try {
+      const r = await api("/topology/import/zabbix/preview", { method: "POST" });
+      state.csv = r.conteudo;
+      state.previa = r.previa;
+      state.origem = "zabbix";
+      state.ignorados = r.ignorados;
+      toast(r.hosts + " host(s) lidos do Zabbix" + (zbx.grupo ? " (grupo " + zbx.grupo + ")" : "") + ".", "ok");
+    } catch (e) { toast(e.message); }
+    desenhar();
+  }, "ghost") : null;
   const confirmar = h("button", { id: "confirmar", class: "btn primary", type: "button",
     disabled: p && p.valido ? false : "",
     onclick: async () => {
       try {
-        const r = await api("/topology/import", { method: "POST", json: { conteudo: state.csv } });
+        const r = await api("/topology/import", { method: "POST", json: { conteudo: state.csv, origem: state.origem } });
         toast(r.criados + " criado(s), " + r.atualizados + " atualizado(s).", "ok");
         state.csv = "";
         state.previa = null;
+        state.origem = "csv";
+        state.ignorados = null;
         location.hash = "#/topologia";
       } catch (e) { toast(e.message); state.previa = null; desenhar(); }
     } }, "Confirmar importação");
@@ -472,14 +489,19 @@ async function telaImportar() {
       chip(p.resumo.igual + " sem mudança", "mute"),
       p.resumo.erro ? chip(p.resumo.erro + " com erro", "bad") : null),
     p.erros_globais.map(e => h("div", { class: "notice bad", role: "alert" }, e)),
+    state.origem === "zabbix" && state.ignorados && state.ignorados.length ? h("div", {},
+      h("p", { class: "warn" }, state.ignorados.length + " host(s) do Zabbix ficaram de fora:"),
+      state.ignorados.map(i => h("div", { class: "muted" }, i.host + ": " + i.motivo))) : null,
     p.linhas.length ? tabelaPrevia(p) : null,
     h("p", { class: p.valido ? "ok" : "bad" },
       p.valido ? "Tudo certo: confirme para gravar." : "Corrija os erros e analise de novo. Nada foi gravado.")) : null;
   return shell("Importar topologia", "Cadastre equipamentos por CSV, com análise antes de gravar", [], [
     h("div", { class: "card" }, h("h3", {}, "1. Arquivo"),
       h("p", { class: "muted" }, "Colunas: nome, tipo, pai (obrigatórias); ip e clientes (opcionais). Separador vírgula ou ponto e vírgula. Tipos: router, pop, olt, cto, switch, radio. Clientes só em equipamentos sem filhos. Equipamentos que não estão no arquivo não são alterados."),
+      zbx.configurado ? h("p", { class: "muted" }, "Do Zabbix: hosts com as tags provnoc:tipo e provnoc:pai (e provnoc:clientes, nas folhas). O IP vem da interface principal do host.") : null,
       h("div", { class: "actions" }, arquivo,
-        botao("Usar exemplo", () => { state.csv = EXEMPLO; state.previa = null; desenhar(); }, "ghost")),
+        botao("Usar exemplo", () => { state.csv = EXEMPLO; state.previa = null; state.origem = "csv"; state.ignorados = null; desenhar(); }, "ghost"),
+        buscarZabbix),
       area,
       h("div", { class: "actions" }, analisar, confirmar)),
     analise,
