@@ -62,6 +62,19 @@ def test_uri_para_o_app():
     assert "secret=JBSWY3DPEHPK3PXP" in u and "issuer=ProvNOC" in u and "digits=6" in u and "period=30" in u
 
 
+def test_qr_code_em_svg():
+    qr = totp.qr_svg(totp.uri("JBSWY3DPEHPK3PXP", "noc1"))
+    assert qr.startswith("data:image/svg+xml;base64,")
+    svg = base64.b64decode(qr.split(",", 1)[1]).decode()
+    assert "<svg" in svg and "<path" in svg and "<script" not in svg
+
+
+def test_sem_o_pacote_qrcode_a_tela_usa_so_a_chave(monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, "qrcode", None)      # simula o pacote ausente
+    assert totp.qr_svg("otpauth://totp/x?secret=A") is None
+
+
 def test_codigos_de_recuperacao():
     codigos = totp.gerar_recuperacao()
     assert len(codigos) == 8 and len(set(codigos)) == 8

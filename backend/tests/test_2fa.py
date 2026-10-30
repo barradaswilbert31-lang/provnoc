@@ -31,6 +31,7 @@ def ativar(usuario: str) -> tuple[TestClient, str, list[str]]:
     entrar(c, usuario)
     r = c.post("/me/2fa/iniciar", json={"senha_atual": SENHA_TESTE}, headers=CSRF)
     assert r.status_code == 200, r.text
+    assert r.json()["qr"].startswith("data:image/svg+xml;base64,")
     segredo = r.json()["segredo"]
     r = c.post("/me/2fa/ativar", json={"codigo": totp.codigo(segredo)}, headers=CSRF)
     assert r.status_code == 200, r.text

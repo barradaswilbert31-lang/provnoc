@@ -7,6 +7,7 @@ mostram: HMAC-SHA1 de um segredo compartilhado com o número de intervalos de 30
 import base64
 import hashlib
 import hmac
+import io
 import secrets
 import struct
 import time
@@ -66,6 +67,21 @@ def uri(segredo: str, usuario: str) -> str:
     rotulo = quote(f"{EMISSOR}:{usuario}")
     return f"otpauth://totp/{rotulo}?" + urlencode(
         {"secret": segredo, "issuer": EMISSOR, "algorithm": "SHA1", "digits": DIGITOS, "period": PASSO})
+
+
+def qr_svg(endereco: str) -> str | None:
+    """QR code do otpauth:// em SVG, como data: URI (a página aceita imagens data:).
+    Usa o pacote qrcode (Python puro); sem ele, devolve None e a tela mostra só a chave."""
+    try:
+        import qrcode
+        import qrcode.image.svg
+    except ImportError:
+        return None
+    img = qrcode.make(endereco, image_factory=qrcode.image.svg.SvgPathImage, border=2,
+                      error_correction=qrcode.constants.ERROR_CORRECT_M)
+    buf = io.BytesIO()
+    img.save(buf)
+    return "data:image/svg+xml;base64," + base64.b64encode(buf.getvalue()).decode()
 
 
 # ---------- códigos de recuperação (uso único, para quem perdeu o celular) ----------
