@@ -408,7 +408,22 @@ textarea { line-height: 1.5; }
   .tabela.cartoes td[data-label=""]::before { display: none; }
   .tabela.cartoes td > div { text-align: right; }
   .toasts { left: 16px; right: 16px; width: auto; }
+  .copiavel { flex-direction: column; }
+  .copiavel > .btn { align-self: stretch; }
+  .form-acao { padding-top: 0; }
+  .form-acao .btn { width: 100%; }
 }
+/* ---------- coletores: token mostrado uma vez ---------- */
+.destaque-card { border-color: var(--warn-line); box-shadow: 0 0 0 3px var(--warn-soft), var(--shadow-sm); }
+.rotulo-campo { font-size: 12px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--mu); margin-top: 16px; }
+.copiavel { display: flex; gap: 8px; align-items: stretch; margin-top: 6px; }
+.copiavel > code, .copiavel > pre { flex: 1; min-width: 0; margin: 0; padding: 10px 12px; border-radius: 8px;
+  background: var(--surface-2); border: 1px solid var(--line-2); font: 12.5px/1.55 var(--mono); color: var(--tx);
+  overflow-x: auto; white-space: pre; user-select: all; }
+.copiavel > .btn { flex: none; align-self: flex-start; }
+.destaque-card > p.muted { margin-top: 14px; max-width: 80ch; }
+.form-acao { padding-top: 25px; }
+
 /* ajustes de composição */
 .card-cab .chips, .main > .chips { margin-top: 0; }
 .me-txt { min-width: 0; }
