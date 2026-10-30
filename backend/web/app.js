@@ -407,8 +407,38 @@ function tabelaPrevia(p) {
         l.avisos.map(a => h("div", { class: "warn" }, a)))))));
 }
 
-function telaImportar() {
+function tabelaHistorico(lista) {
+  const acao = imp => {
+    if (imp.desfeita_em) return chip("Desfeita por " + (imp.desfeita_por || "—"), "mute");
+    if (!imp.desfazivel) return chip("Ativa", "info");
+    if (state.desfazer !== imp.id) {
+      return botao("Desfazer", () => { state.desfazer = imp.id; desenhar(); }, "ghost");
+    }
+    // confirmação na própria página: o segundo clique é que desfaz
+    return h("div", { class: "actions" },
+      botao("Confirmar: desfazer #" + imp.id, async () => {
+        state.desfazer = null;
+        try {
+          const r = await api("/topology/imports/" + imp.id + "/desfazer", { method: "POST" });
+          toast("Importação desfeita: " + r.removidos + " removido(s), " + r.restaurados + " restaurado(s).", "ok");
+        } catch (e) { toast(e.message); }
+        desenhar();
+      }, "danger"),
+      botao("Cancelar", () => { state.desfazer = null; desenhar(); }, "ghost"));
+  };
+  return h("table", { class: "tabela" },
+    h("thead", {}, h("tr", {}, ["#", "Quando", "Por", "Mudanças", "Equipamentos", ""].map(t => h("th", {}, t)))),
+    h("tbody", {}, lista.map(imp => h("tr", {},
+      h("td", {}, imp.id), h("td", {}, quando(imp.em)), h("td", {}, imp.usuario || "—"),
+      h("td", {}, imp.criados + " criado(s), " + imp.atualizados + " atualizado(s)"),
+      h("td", {}, imp.equipamentos.join(", ")),
+      h("td", {}, acao(imp))))));
+}
+
+async function telaImportar() {
   const p = state.previa;
+  let historico = null;
+  try { historico = await api("/topology/imports"); } catch (e) { historico = null; }
   const area = h("textarea", { class: "csv", rows: "9", spellcheck: "false",
     "aria-label": "Conteúdo do CSV", placeholder: "Cole o CSV aqui ou escolha um arquivo",
     oninput: ev => {
@@ -453,6 +483,10 @@ function telaImportar() {
       area,
       h("div", { class: "actions" }, analisar, confirmar)),
     analise,
+    h("div", { class: "card rolagem" }, h("h3", {}, "3. Importações recentes"),
+      h("p", { class: "muted" }, "Só a importação mais recente pode ser desfeita. Desfazer apaga os equipamentos que ela criou e devolve os valores anteriores dos que ela alterou."),
+      historico === null ? h("div", { class: "notice bad", role: "alert" }, "Não foi possível carregar o histórico.")
+        : historico.length ? tabelaHistorico(historico) : h("p", { class: "muted" }, "Nenhuma importação registrada.")),
   ], "importar");
 }
 
