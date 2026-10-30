@@ -436,6 +436,16 @@ a.me-id:hover .me-chave, a.me-id.on .me-chave { color: #6cc0ec; }
 .card > h3, .form-cab > h3 { display: flex; align-items: center; gap: 8px; }
 .tabela td > .actions { flex-wrap: nowrap; justify-content: flex-end; }
 
+/* ---------- verificação em duas etapas ---------- */
+.campo-codigo { font: 600 22px/1.2 var(--mono); letter-spacing: .3em; text-align: center; padding: 10px 12px; }
+.campo-codigo::placeholder { letter-spacing: .3em; opacity: .35; }
+.passos { margin: 14px 0 0; padding-left: 22px; display: flex; flex-direction: column; gap: 12px; max-width: 80ch; }
+.passos li { padding-left: 4px; }
+.passos li::marker { font-weight: 700; color: var(--accent-tx); }
+.passos .copiavel { margin-top: 10px; }
+.copiavel > code.segredo { font-size: 15px; letter-spacing: .08em; }
+.codigos-rec { columns: 2; column-gap: 32px; font-size: 14px !important; line-height: 1.9 !important; }
+
 /* ajustes de composição */
 .card-cab .chips, .main > .chips { margin-top: 0; }
 .me-txt { min-width: 0; }
