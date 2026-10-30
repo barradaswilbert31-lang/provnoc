@@ -18,6 +18,7 @@ client = TestClient(app)
 def _limpar_importados():
     with engine.begin() as conn:
         conn.execute(text("DELETE FROM devices WHERE name LIKE 'IMP-%'"))
+        conn.execute(text("DELETE FROM topology_imports WHERE changes::text LIKE '%IMP-%'"))
 
 
 @pytest.fixture
@@ -47,7 +48,8 @@ def test_previa_nao_grava_nada(banco):
 
 
 def test_importar_cria_com_status_desconhecido_e_pais(banco):
-    assert importar(engine, NOVO) == {"criados": 3, "atualizados": 0, "iguais": 0}
+    r = importar(engine, NOVO)
+    assert (r["criados"], r["atualizados"], r["iguais"]) == (3, 0, 0) and r["importacao"]
     with engine.connect() as conn:
         linhas = {r.name: (r.status, r.parent, r.clients) for r in conn.execute(text(
             "SELECT d.name, d.status, p.name AS parent, d.clients FROM devices d "
@@ -61,7 +63,9 @@ def test_importar_cria_com_status_desconhecido_e_pais(banco):
 
 def test_importar_de_novo_e_idempotente_e_atualiza(banco):
     importar(engine, NOVO)
-    assert importar(engine, NOVO) == {"criados": 0, "atualizados": 0, "iguais": 3}
+    r = importar(engine, NOVO)
+    assert (r["criados"], r["atualizados"], r["iguais"]) == (0, 0, 3)
+    assert r["importacao"] is None   # nada mudou: nada a desfazer
     alterado = NOVO.replace("IMP-CTO-1;cto;IMP-OLT;;10", "IMP-CTO-1;cto;IMP-OLT;;12")
     r = previa(engine, alterado)
     assert [l["mudancas"] for l in r["linhas"] if l["acao"] == "atualizar"] == [["clientes: 10 → 12"]]

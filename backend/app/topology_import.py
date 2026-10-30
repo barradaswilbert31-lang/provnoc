@@ -3,14 +3,16 @@
 Colunas: nome, tipo, pai (obrigatórias); ip, clientes (opcionais).
 Uma coluna opcional ausente deixa o campo intacto; presente e vazia, limpa o campo.
 Equipamentos que não estão no arquivo nunca são alterados nem apagados.
+Cada importação que muda algo fica registrada (antes e depois) e pode ser desfeita.
 """
 import csv
 import io
 import ipaddress
+import json
 import re
 import uuid
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Engine
 
 TIPOS = {"router", "pop", "olt", "cto", "switch", "radio"}
@@ -22,6 +24,14 @@ MAX_CARACTERES = 262144
 MAX_CLIENTES = 1_000_000
 NOME_VALIDO = re.compile(r"\w[\w .-]{0,99}")
 VAZIO = object()  # campo opcional que não veio no arquivo
+
+
+class DesfazerRecusado(Exception):
+    """A importação não pode ser desfeita com segurança (a mensagem explica o motivo)."""
+
+
+class ImportacaoInexistente(Exception):
+    pass
 
 
 class ImportacaoInvalida(Exception):
@@ -240,11 +250,15 @@ def previa(engine: Engine, texto: str) -> dict:
     return relatorio
 
 
-def importar(engine: Engine, texto: str) -> dict:
-    """Valida de novo e grava tudo em uma transação. Qualquer erro cancela o arquivo inteiro."""
+def importar(engine: Engine, texto: str, usuario: str | None = None) -> dict:
+    """Valida de novo e grava tudo em uma transação. Qualquer erro cancela o arquivo inteiro.
+
+    Se algo mudou, registra o antes e o depois de cada equipamento afetado (para desfazer).
+    """
     with engine.begin() as conn:
         conn.execute(text("LOCK TABLE devices IN SHARE ROW EXCLUSIVE MODE"))
-        relatorio, itens = analisar(texto, carregar_existentes(conn))
+        antes_de_tudo = carregar_existentes(conn)
+        relatorio, itens = analisar(texto, antes_de_tudo)
         if not relatorio["valido"]:
             raise ImportacaoInvalida(relatorio)
         criar = {r["nome"] for r in relatorio["linhas"] if r["acao"] == "criar"}
@@ -269,5 +283,95 @@ def importar(engine: Engine, texto: str) -> dict:
             conn.execute(text(
                 "UPDATE devices SET parent_id = (SELECT id FROM devices WHERE name = :p) WHERE name = :n"),
                 {"p": it["parent"], "n": it["name"]})
-    r = relatorio["resumo"]
-    return {"criados": r["criar"], "atualizados": r["atualizar"], "iguais": r["igual"]}
+        r = relatorio["resumo"]
+        importacao = None
+        if itens:
+            depois = carregar_existentes(conn)
+            mudancas = {it["name"]: {"antes": antes_de_tudo.get(it["name"]), "depois": depois[it["name"]]}
+                        for it in itens}
+            importacao = conn.execute(text(
+                "INSERT INTO topology_imports (username, created, updated, changes) "
+                "VALUES (:u, :c, :a, CAST(:m AS jsonb)) RETURNING id"),
+                {"u": usuario, "c": r["criar"], "a": r["atualizar"], "m": json.dumps(mudancas)}).scalar_one()
+    return {"criados": r["criar"], "atualizados": r["atualizar"], "iguais": r["igual"],
+            "importacao": importacao}
+
+
+def _ultima_ativa(conn) -> int | None:
+    return conn.execute(text("SELECT max(id) FROM topology_imports WHERE undone_at IS NULL")).scalar()
+
+
+def listar_importacoes(engine: Engine, limite: int = 20) -> list[dict]:
+    """Importações mais recentes. Só a última ainda não desfeita pode ser desfeita."""
+    with engine.connect() as conn:
+        ultima = _ultima_ativa(conn)
+        linhas = conn.execute(text(
+            "SELECT id, at, username, created, updated, undone_at, undone_by, changes "
+            "FROM topology_imports ORDER BY id DESC LIMIT :l"), {"l": limite}).all()
+    return [{"id": r.id, "em": r.at, "usuario": r.username, "criados": r.created,
+             "atualizados": r.updated, "equipamentos": sorted(r.changes)[:50],
+             "desfeita_em": r.undone_at, "desfeita_por": r.undone_by,
+             "desfazivel": r.id == ultima} for r in linhas]
+
+
+def _lista(nomes: list[str]) -> str:
+    return ", ".join(nomes[:10]) + ("..." if len(nomes) > 10 else "")
+
+
+def desfazer(engine: Engine, importacao: int, usuario: str | None = None) -> dict:
+    """Volta a topologia ao estado de antes da importação, em uma transação.
+
+    Recusa (DesfazerRecusado) se não for a última importação ativa, se algum equipamento
+    afetado mudou depois dela, ou se um equipamento criado por ela já tem alertas ou chamados
+    (apagá-lo levaria junto o histórico de incidentes).
+    """
+    lista_n = bindparam("n", expanding=True)
+    with engine.begin() as conn:
+        conn.execute(text("LOCK TABLE devices IN SHARE ROW EXCLUSIVE MODE"))
+        imp = conn.execute(text(
+            "SELECT id, changes, undone_at FROM topology_imports WHERE id = :i FOR UPDATE"),
+            {"i": importacao}).one_or_none()
+        if imp is None:
+            raise ImportacaoInexistente(importacao)
+        if imp.undone_at is not None:
+            raise DesfazerRecusado("Essa importação já foi desfeita.")
+        ultima = _ultima_ativa(conn)
+        if imp.id != ultima:
+            raise DesfazerRecusado(f"Só a importação mais recente pode ser desfeita (a #{ultima}). "
+                                   "Desfaça as mais novas primeiro.")
+        mudancas: dict = imp.changes
+        atual = carregar_existentes(conn)
+        mudou = sorted(n for n, m in mudancas.items() if atual.get(n) != m["depois"])
+        if mudou:
+            raise DesfazerRecusado("Estes equipamentos mudaram depois da importação: "
+                                   + _lista(mudou) + ". Desfazer apagaria essas mudanças.")
+        criados = sorted(n for n, m in mudancas.items() if m["antes"] is None)
+        restaurar = {n: m["antes"] for n, m in mudancas.items() if m["antes"] is not None}
+        if criados:
+            presos = conn.execute(text(
+                "SELECT d.name FROM devices d WHERE d.name IN :n AND ("
+                "EXISTS (SELECT 1 FROM alerts a WHERE a.device_id = d.id) OR "
+                "EXISTS (SELECT 1 FROM incidents i WHERE i.root_device_id = d.id)) ORDER BY d.name"
+            ).bindparams(lista_n), {"n": criados}).scalars().all()
+            if presos:
+                raise DesfazerRecusado("Equipamentos criados por esta importação já têm alertas ou "
+                                       "chamados: " + _lista(presos) + ". Desfazer apagaria esse histórico.")
+            # quem está pendurado num equipamento criado e não volta para outro pai ficaria órfão
+            pendurados = conn.execute(text(
+                "SELECT c.name FROM devices c JOIN devices p ON p.id = c.parent_id "
+                "WHERE p.name IN :n ORDER BY c.name").bindparams(lista_n), {"n": criados}).scalars().all()
+            orfaos = [f for f in pendurados if f not in criados and f not in restaurar]
+            if orfaos:
+                raise DesfazerRecusado("Há equipamentos de fora da importação ligados aos que ela "
+                                       "criou: " + _lista(orfaos) + ".")
+        for nome, a in restaurar.items():
+            conn.execute(text("UPDATE devices SET type = :t, ip = CAST(:ip AS inet), clients = :c "
+                              "WHERE name = :n"), {"t": a["type"], "ip": a["ip"], "c": a["clients"], "n": nome})
+        for nome, a in restaurar.items():   # os pais depois, como na importação
+            conn.execute(text("UPDATE devices SET parent_id = (SELECT id FROM devices WHERE name = :p) "
+                              "WHERE name = :n"), {"p": a["parent"], "n": nome})
+        if criados:
+            conn.execute(text("DELETE FROM devices WHERE name IN :n").bindparams(lista_n), {"n": criados})
+        conn.execute(text("UPDATE topology_imports SET undone_at = now(), undone_by = :u WHERE id = :i"),
+                     {"u": usuario, "i": imp.id})
+    return {"importacao": imp.id, "removidos": len(criados), "restaurados": len(restaurar)}

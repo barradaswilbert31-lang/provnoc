@@ -20,7 +20,8 @@ from .incidents import _evento, codigo, historico, listar, metricas, sync_incide
 from .repository import load_rede, restore_all, save_status
 from .security import DUMMY_HASH, create_token, hash_password, verify_password
 from .cycle import DOWN_AFTER, inject_fault, repair_fault, run_cycle, streaks
-from .topology_import import ImportacaoInvalida, importar, previa
+from .topology_import import (DesfazerRecusado, ImportacaoInexistente, ImportacaoInvalida, desfazer,
+                              importar, listar_importacoes, previa)
 from . import remoto
 import logging
 from contextlib import asynccontextmanager
@@ -494,12 +495,31 @@ def previa_importacao(body: Importacao, user: Usuario = Depends(exigir("noc", "g
 def importar_topologia(body: Importacao, request: Request,
                        user: Usuario = Depends(exigir("noc", "gestor"))):
     try:
-        resumo = importar(engine, body.conteudo)
+        resumo = importar(engine, body.conteudo, user.username)
     except ImportacaoInvalida:
         raise HTTPException(422, "O arquivo tem erros. Analise de novo e corrija antes de confirmar.")
-    audit("topologia_importada", user.username, "csv",
+    audit("topologia_importada", user.username, f"importação #{resumo['importacao'] or '-'}",
           f"{resumo['criados']} criados, {resumo['atualizados']} atualizados", ip_de(request))
     return resumo
+
+
+@app.get("/topology/imports")
+def historico_de_importacoes(user: Usuario = Depends(exigir("noc", "gestor"))):
+    return listar_importacoes(engine)
+
+
+@app.post("/topology/imports/{importacao}/desfazer")
+def desfazer_importacao(importacao: int, request: Request,
+                        user: Usuario = Depends(exigir("noc", "gestor"))):
+    try:
+        r = desfazer(engine, importacao, user.username)
+    except ImportacaoInexistente:
+        raise HTTPException(404, "Importação não encontrada")
+    except DesfazerRecusado as e:
+        raise HTTPException(409, str(e))
+    audit("importacao_desfeita", user.username, f"importação #{importacao}",
+          f"{r['removidos']} removidos, {r['restaurados']} restaurados", ip_de(request))
+    return r
 
 
 @app.get("/scheduler")
