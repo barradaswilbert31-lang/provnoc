@@ -443,7 +443,14 @@ a.me-id:hover .me-chave, a.me-id.on .me-chave { color: #6cc0ec; }
 .passos li { padding-left: 4px; }
 .passos li::marker { font-weight: 700; color: var(--accent-tx); }
 .passos .copiavel { margin-top: 10px; }
-.copiavel > code.segredo { font-size: 15px; letter-spacing: .08em; }
+/* chave e token quebram linha em vez de esconder o final: a pessoa precisa ver tudo */
+.copiavel > code.segredo { font-size: 15px; letter-spacing: .08em; white-space: normal; overflow-wrap: anywhere; }
+.qr-caixa { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; margin-top: 12px; }
+/* fundo branco sempre: o app precisa de contraste, também no tema escuro */
+.qr { width: 200px; height: 200px; max-width: 100%; padding: 10px; background: #fff; border-radius: var(--r);
+      border: 1px solid var(--line-2); flex: none; }
+.qr-alt { flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.qr-alt .copiavel { margin-top: 0; }
 .codigos-rec { columns: 2; column-gap: 32px; font-size: 14px !important; line-height: 1.9 !important; }
 
 /* ajustes de composição */

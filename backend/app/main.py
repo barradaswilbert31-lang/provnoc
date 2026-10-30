@@ -406,7 +406,8 @@ def iniciar_2fa(body: SenhaAtual, request: Request, user: Usuario = Depends(usua
             audit("2fa_iniciado", user.username, None, None, ip, conn)
     if erro:
         raise HTTPException(*erro)
-    return {"segredo": segredo, "uri": totp.uri(segredo, user.username), "emissor": totp.EMISSOR}
+    endereco = totp.uri(segredo, user.username)
+    return {"segredo": segredo, "uri": endereco, "qr": totp.qr_svg(endereco), "emissor": totp.EMISSOR}
 
 
 @app.post("/me/2fa/ativar")
