@@ -3,6 +3,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     Float,
@@ -93,6 +94,12 @@ class User(Base):
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     session_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # logout incrementa
+    # verificação em duas etapas (TOTP): segredo em base32; enquanto totp_ativo é falso,
+    # o segredo é só a ativação em andamento
+    totp_segredo: Mapped[str | None] = mapped_column(String(64))
+    totp_ativo: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    totp_ultimo_passo: Mapped[int | None] = mapped_column(BigInteger)   # impede reusar um código
+    totp_recuperacao: Mapped[list | None] = mapped_column(JSONB)        # hashes dos códigos de uso único
 
     __table_args__ = (
         CheckConstraint("role IN ('noc','tecnico','gestor')", name="ck_users_role"),

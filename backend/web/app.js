@@ -244,6 +244,45 @@ function shell(titulo, subtitulo, acoes, conteudo, ativo) {
 }
 
 // ---------- telas ----------
+// segunda etapa do login, para quem ativou a verificação em duas etapas
+function etapaCodigo(desafio, nome) {
+  const msgTexto = h("span", {});
+  const msg = h("div", { class: "notice bad", role: "alert", hidden: true }, icone("erro"), msgTexto);
+  const campo = h("input", { id: "codigo", name: "codigo", required: "", inputmode: "numeric", autocomplete: "one-time-code",
+                             maxlength: "20", spellcheck: "false", autocapitalize: "none", placeholder: "000000",
+                             class: "campo-codigo" });
+  const confirmar = h("button", { class: "btn primary", type: "submit" }, "Confirmar");
+  const form = h("form", { class: "card login-card", onsubmit: async ev => {
+      ev.preventDefault();
+      confirmar.disabled = true;
+      confirmar.classList.add("ocupado");
+      msg.hidden = true;
+      try {
+        await api("/auth/2fa", { method: "POST", json: { desafio, codigo: campo.value.trim() } });
+        state.user = null;
+        location.hash = "#/dashboard";
+        desenhar();
+      } catch (e) {
+        msgTexto.textContent = e.message;
+        msg.hidden = false;
+        campo.value = "";
+        campo.focus();
+        if (/expirou/.test(e.message)) setTimeout(() => raiz.replaceChildren(telaLogin(e.message)), 1500);
+      } finally { confirmar.disabled = false; confirmar.classList.remove("ocupado"); }
+    } },
+    h("div", { class: "marca-movel" }, logo(), h("span", { class: "brand" }, "ProvNOC")),
+    h("div", {}, h("h1", {}, "Verificação em duas etapas"),
+      h("p", { class: "muted" }, "Olá, " + nome + ". Digite o código de 6 dígitos que aparece agora no seu app autenticador.")),
+    msg,
+    h("label", { for: "codigo" }, "Código", campo),
+    confirmar,
+    botao("Voltar e entrar com outro usuário", () => raiz.replaceChildren(telaLogin()), "ghost"),
+    h("p", { class: "dica-login" }, "Perdeu o celular? Use um dos códigos de recuperação (formato abcd-efgh) "
+      + "ou peça ao gestor para remover a verificação da sua conta."));
+  setTimeout(() => campo.focus());
+  return form;
+}
+
 function telaLogin(erro = "") {
   const msgTexto = h("span", {}, erro);
   const msg = h("div", { class: "notice bad", role: "alert", hidden: !erro }, icone("erro"), msgTexto);
@@ -265,6 +304,10 @@ function telaLogin(erro = "") {
       try {
         const r = await api("/auth/login", { method: "POST",
           body: new URLSearchParams({ username: usuario.value.trim(), password: senha.value }) });
+        if (r.precisa_2fa) {   // senha certa; a sessão só abre com o código do app
+          form.replaceWith(etapaCodigo(r.desafio, r.name));
+          return;
+        }
         state.user = null;   // o cookie de sessão já veio na resposta; /me confirma quem entrou
         location.hash = "#/dashboard";
         desenhar();
@@ -639,7 +682,145 @@ async function telaConta() {
       info([["Nome", u.name], ["Usuário", h("span", { class: "mono" }, u.username)], ["Perfil", PERFIL[u.role]]]),
       h("p", { class: "muted secao" }, "Nome e perfil são alterados pelo gestor.")),
     form,
+    painel2FA(),
   ], "conta");
+}
+
+// ---------- verificação em duas etapas (Minha conta) ----------
+const blocos = s => s.match(/.{1,4}/g).join(" ");
+
+function painel2FA() {
+  const ativo = !!state.user.totp_ativo;
+  const cab = h("div", { class: "card-cab" }, h("h3", {}, icone("escudo"), "Verificação em duas etapas"),
+    chip(ativo ? "Ativa" : "Desativada", ativo ? "ok" : "mute"));
+  const explica = h("p", { class: "muted" }, "Além da senha, o login pede um código de 6 dígitos que muda a cada 30 segundos, "
+    + "gerado por um app no seu celular (Google Authenticator, Microsoft Authenticator, Authy ou outro). "
+    + "Quem descobrir a sua senha não entra sem o celular.");
+
+  // 1) códigos de recuperação: mostrados uma única vez, logo depois de ativar
+  if (state.codigosRec) {
+    const lista = h("pre", { class: "codigo codigos-rec" }, state.codigosRec.join("\n"));
+    return h("div", { class: "card destaque-card" }, cab,
+      h("div", { class: "notices" }, h("div", { class: "notice warn" }, icone("alerta"), h("span", {},
+        h("strong", {}, "Guarde estes códigos de recuperação agora. "),
+        "Cada um entra uma vez só, no lugar do código do app, se você perder o celular. Eles não são mostrados de novo."))),
+      h("div", { class: "copiavel" }, lista, botao("Copiar", () => copiar(state.codigosRec.join("\n"), lista), "", "arquivo")),
+      h("div", { class: "chips" }, botao("Já guardei os códigos", () => { state.codigosRec = null; desenhar(true); }, "primary", "check")));
+  }
+
+  // 2) ativação em andamento: chave para o app e confirmação com um código
+  if (state.config2fa) {
+    const chave = h("code", { class: "segredo" }, blocos(state.config2fa.segredo));
+    const campo = h("input", { id: "t-codigo", required: "", inputmode: "numeric", autocomplete: "one-time-code",
+                               maxlength: "6", pattern: "[0-9]{6}", placeholder: "000000", class: "campo-codigo",
+                               title: "Os 6 dígitos que o app mostra agora" });
+    const form = h("form", { class: "form", onsubmit: async ev => {
+        ev.preventDefault();
+        const enviar = ev.target.querySelector("[type=submit]");
+        enviar.disabled = true;
+        enviar.classList.add("ocupado");
+        try {
+          const r = await api("/me/2fa/ativar", { method: "POST", json: { codigo: campo.value.trim() } });
+          state.config2fa = null;
+          state.codigosRec = r.codigos_recuperacao;
+          state.user.totp_ativo = true;
+          toast("Verificação em duas etapas ativada. As outras sessões foram encerradas.", "ok");
+          await desenhar(true);
+        } catch (e) {
+          toast(e.message);
+          enviar.disabled = false;
+          enviar.classList.remove("ocupado");
+          campo.value = "";
+          campo.focus();
+        }
+      } },
+      h("label", { for: "t-codigo" }, "Código que o app mostra agora", campo),
+      h("div", { class: "form-acao" }, h("button", { class: "btn primary", type: "submit" }, icone("check"), "Ativar")));
+    return h("div", { class: "card destaque-card" }, cab,
+      h("ol", { class: "passos" },
+        h("li", {}, "Instale um app autenticador no celular, se ainda não tiver (Google Authenticator, Microsoft Authenticator, Authy…)."),
+        h("li", {}, "No app, escolha adicionar conta e ", h("strong", {}, "inserir uma chave"),
+          " (conta: " + contaNoApp() + "; tipo: baseada em tempo). Se você estiver no celular, ",
+          h("a", { href: state.config2fa.uri }, "abra direto no app"), ".",
+          h("div", { class: "copiavel" }, chave,
+            botao("Copiar", () => copiar(state.config2fa.segredo, chave), "", "arquivo"))),
+        h("li", {}, "Digite abaixo o código de 6 dígitos que o app passar a mostrar.")),
+      h("div", { class: "secao" }, form),
+      h("div", { class: "chips" }, botao("Cancelar", () => { state.config2fa = null; desenhar(true); }, "ghost")));
+  }
+
+  // 3) estado normal: ativar (com a senha) ou desativar (com a senha e um código)
+  const senha = campoSenha("t-senha", "current-password");
+  if (!ativo) {
+    const form = h("form", { class: "form", onsubmit: async ev => {
+        ev.preventDefault();
+        const enviar = ev.target.querySelector("[type=submit]");
+        enviar.disabled = true;
+        enviar.classList.add("ocupado");
+        try {
+          state.config2fa = await api("/me/2fa/iniciar", { method: "POST", json: { senha_atual: senha.entrada.value } });
+          await desenhar(true);
+        } catch (e) {
+          toast(e.message);
+          enviar.disabled = false;
+          enviar.classList.remove("ocupado");
+        }
+      } },
+      h("label", { for: "t-senha" }, "Confirme a sua senha para começar", senha.caixa),
+      h("div", { class: "form-acao" }, h("button", { class: "btn primary", type: "submit" }, icone("escudo"), "Ativar verificação")));
+    return h("div", { class: "card" }, cab, explica, h("div", { class: "secao" }, form));
+  }
+  const campo = h("input", { id: "t-codigo", required: "", maxlength: "20", autocomplete: "one-time-code",
+                             placeholder: "000000 ou abcd-efgh", spellcheck: "false" });
+  const form = h("form", { class: "form", onsubmit: async ev => {
+      ev.preventDefault();
+      const enviar = ev.target.querySelector("[type=submit]");
+      enviar.disabled = true;
+      enviar.classList.add("ocupado");
+      try {
+        await api("/me/2fa/desativar", { method: "POST", json: { senha_atual: senha.entrada.value, codigo: campo.value.trim() } });
+        state.user.totp_ativo = false;
+        toast("Verificação em duas etapas desativada.", "ok");
+        await desenhar(true);
+      } catch (e) {
+        toast(e.message);
+        enviar.disabled = false;
+        enviar.classList.remove("ocupado");
+      }
+    } },
+    h("label", { for: "t-senha" }, "Senha atual", senha.caixa),
+    h("label", { for: "t-codigo" }, "Código do app ou de recuperação", campo),
+    h("div", { class: "form-acao" }, h("button", { class: "btn danger", type: "submit" }, "Desativar verificação")));
+  return h("div", { class: "card" }, cab, explica,
+    h("p", { class: "muted secao" }, "Para desativar, confirme a senha e um código. Perdeu o celular e os códigos de "
+      + "recuperação? Peça ao gestor para remover a verificação da sua conta."),
+    form);
+}
+
+const contaNoApp = () => "ProvNOC (" + state.user.username + ")";
+
+function acoesUsuario(u) {
+  const proprio = u.id === state.user.id;
+  if (state.remover2fa === u.id) {
+    // confirmação na própria página: o segundo clique é que remove
+    return h("div", { class: "actions" },
+      botao("Confirmar: remover 2FA de " + u.username, async () => {
+        state.remover2fa = null;
+        try {
+          await api("/users/" + u.id + "/2fa/desativar", { method: "POST" });
+          toast("Verificação em duas etapas removida de " + u.username + ". As sessões dessa pessoa foram encerradas.", "ok");
+        } catch (e) { toast(e.message); }
+        await desenhar(true);
+      }, "danger"),
+      botao("Cancelar", () => { state.remover2fa = null; desenhar(true); }, "ghost"));
+  }
+  return h("div", { class: "actions" },
+    !proprio ? botao("Redefinir senha", () => {
+      state.redefinir = { id: u.id, username: u.username, name: u.name };
+      desenhar(true);
+    }, "ghost", "chave") : null,
+    !proprio && u.totp_ativo ? botao("Remover 2FA", () => { state.remover2fa = u.id; desenhar(true); }, "ghost", "escudo") : null,
+    botao(u.active ? "Desativar" : "Ativar", () => editarUsuario(u.id, { active: !u.active }), "ghost"));
 }
 
 async function telaUsuarios() {
@@ -671,19 +852,15 @@ async function telaUsuarios() {
     h("label", { for: "n-perfil" }, "Perfil", campo.p, h("span", { class: "dica" }, "NOC, técnico de campo ou gestor")),
     h("div", { class: "form-fim" }, h("button", { class: "btn primary", type: "submit" }, icone("mais"), "Criar usuário")));
   const tUsuarios = h("table", { class: "tabela cartoes" },
-    h("thead", {}, h("tr", {}, ["Usuário", "Nome", "Perfil", "Ativo", "Último acesso", ""].map(t => h("th", {}, t)))),
+    h("thead", {}, h("tr", {}, ["Usuário", "Nome", "Perfil", "Ativo", "2FA", "Último acesso", ""].map(t => h("th", {}, t)))),
     h("tbody", {}, usuarios.map(u => h("tr", {},
       celula("Usuário", h("span", { class: "mono" }, u.username)), celula("Nome", h("strong", {}, u.name)),
       celula("Perfil", h("select", { "aria-label": "Perfil de " + u.username, onchange: ev => editarUsuario(u.id, { role: ev.target.value }) },
         Object.entries(PERFIL).map(([v, t]) => h("option", { value: v, selected: v === u.role }, t)))),
       celula("Ativo", chip(u.active ? "Ativo" : "Inativo", u.active ? "ok" : "mute")),
+      celula("2FA", u.totp_ativo ? chip("Ativa", "ok") : h("span", { class: "muted" }, "—")),
       celula("Último acesso", quando(u.last_login_at)),
-      celula("", h("div", { class: "actions" },
-        u.id !== state.user.id ? botao("Redefinir senha", () => {
-          state.redefinir = { id: u.id, username: u.username, name: u.name };
-          desenhar(true);
-        }, "ghost", "chave") : null,
-        botao(u.active ? "Desativar" : "Ativar", () => editarUsuario(u.id, { active: !u.active }), "ghost")))))));
+      celula("", acoesUsuario(u))))));
   const tLog = h("table", { class: "tabela cartoes" },
     h("thead", {}, h("tr", {}, ["Data", "Usuário", "Ação", "Objeto", "Detalhe", "IP"].map(t => h("th", {}, t)))),
     h("tbody", {}, log.map(a => h("tr", {}, celula("Data", quando(a.at)), celula("Usuário", a.username ?? "—"),
@@ -1123,7 +1300,8 @@ async function desenhar(silencioso = false) {
     try {
       const [, nome = "dashboard", arg] = rota.split("/");
       if (nome !== "coletores") { state.tokenNovo = null; state.revogar = null; }   // o token não fica na memória
-      if (nome !== "usuarios") state.redefinir = null;
+      if (nome !== "usuarios") { state.redefinir = null; state.remover2fa = null; }
+      if (nome !== "conta") { state.config2fa = null; state.codigosRec = null; }   // segredo e códigos não ficam na memória
       const tela = await telaPorRota(nome, arg);
       if (minha === sequencia) {
         raiz.replaceChildren(tela);

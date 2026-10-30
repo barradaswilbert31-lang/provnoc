@@ -18,7 +18,9 @@ from .correlation import descendants, fail, root_causes
 from .db import engine
 from .incidents import _evento, codigo, historico, listar, metricas, sync_incidents
 from .repository import load_rede, restore_all, save_status
-from .security import DUMMY_HASH, create_token, hash_password, verify_password
+from .security import DUMMY_HASH, create_token, criar_desafio, hash_password, ler_desafio, verify_password
+from . import totp
+import json
 from .cycle import DOWN_AFTER, inject_fault, repair_fault, run_cycle, streaks
 from .topology_import import (DesfazerRecusado, ImportacaoInexistente, ImportacaoInvalida,
                               carregar_existentes, desfazer, importar, listar_importacoes, previa)
@@ -96,6 +98,7 @@ MAX_TENTATIVAS = 5
 BLOQUEIO_MINUTOS = 15
 LIMITE_POR_IP = 20       # falhas de login de um mesmo endereço em JANELA_IP_MINUTOS
 JANELA_IP_MINUTOS = 15
+MUITAS_TENTATIVAS = (429, "Muitas tentativas erradas. Tente de novo em alguns minutos.")
 
 
 class Alteracao(BaseModel):
@@ -166,29 +169,57 @@ def health():
 
 
 # ---------- autenticação ----------
+def _limite_por_ip(ip: str | None, usuario: str | None) -> None:
+    """O bloqueio por conta não segura quem testa uma senha em muitas contas. A conta é feita
+    antes do scrypt, então um ataque em massa não gasta CPU. Códigos de 2FA errados também contam."""
+    with engine.connect() as conn:
+        falhas_ip = conn.execute(text(
+            "SELECT count(*) FROM audit_log WHERE ip = :ip AND action IN ('login_falha', '2fa_falha') "
+            "AND at > now() - make_interval(mins => :j)"), {"ip": ip, "j": JANELA_IP_MINUTOS}).scalar()
+    if ip and falhas_ip >= LIMITE_POR_IP:
+        audit("login_limitado", usuario, ip=ip)
+        raise HTTPException(429, "Muitas tentativas a partir deste endereço. Tente de novo em alguns minutos.",
+                            headers={"Retry-After": str(JANELA_IP_MINUTOS * 60)})
+
+
+def _registrar_falha(conn, u, username: str, ip: str | None, acao: str, detalhe: str) -> None:
+    """Senha ou código errado com a conta já identificada: conta como tentativa de login
+    errada (5 seguidas bloqueiam a conta por 15 minutos) e vai para a auditoria."""
+    agora = datetime.now(timezone.utc)
+    tentativas = u.failed_attempts + 1
+    if tentativas >= MAX_TENTATIVAS:
+        conn.execute(text("UPDATE users SET failed_attempts = 0, locked_until = :ate WHERE id = :i"),
+                     {"ate": agora + timedelta(minutes=BLOQUEIO_MINUTOS), "i": u.id})
+        audit("conta_bloqueada", username, None, detalhe, ip, conn)
+    else:
+        conn.execute(text("UPDATE users SET failed_attempts = :t WHERE id = :i"), {"t": tentativas, "i": u.id})
+    audit(acao, username, None, detalhe, ip, conn)
+
+
+def _bloqueada(u) -> bool:
+    return bool(u.locked_until and u.locked_until > datetime.now(timezone.utc))
+
+
 @app.post("/auth/login")
 def login(request: Request, response: Response, form: OAuth2PasswordRequestForm = Depends()):
     ip = ip_de(request)
     agora = datetime.now(timezone.utc)
-    resposta = None
-    # Limite por endereço: o bloqueio por conta não segura quem testa uma senha em muitas
-    # contas. A conta é feita antes do scrypt, então um ataque em massa não gasta CPU.
-    with engine.connect() as conn:
-        falhas_ip = conn.execute(text(
-            "SELECT count(*) FROM audit_log WHERE ip = :ip AND action = 'login_falha' "
-            "AND at > now() - make_interval(mins => :j)"), {"ip": ip, "j": JANELA_IP_MINUTOS}).scalar()
-    if ip and falhas_ip >= LIMITE_POR_IP:
-        audit("login_limitado", form.username, ip=ip)
-        raise HTTPException(429, "Muitas tentativas a partir deste endereço. Tente de novo em alguns minutos.",
-                            headers={"Retry-After": str(JANELA_IP_MINUTOS * 60)})
+    resposta = pendente = None
+    _limite_por_ip(ip, form.username)
     with engine.begin() as conn:
         u = conn.execute(text(
             "SELECT id, username, name, role, password_hash, active, failed_attempts, "
-            "locked_until, session_version FROM users WHERE username = :u FOR UPDATE"),
+            "locked_until, session_version, totp_ativo FROM users WHERE username = :u FOR UPDATE"),
             {"u": form.username}).one_or_none()
         ok = verify_password(form.password, u.password_hash if u else DUMMY_HASH)
         bloqueado = bool(u and u.locked_until and u.locked_until > agora)
-        if u and u.active and ok and not bloqueado:
+        if u and u.active and ok and not bloqueado and u.totp_ativo:
+            # senha certa, mas a sessão só abre com o código do app (POST /auth/2fa).
+            # As tentativas erradas continuam contando até o código ser aceito.
+            audit("login_2fa_pendente", u.username, ip=ip, conn=conn)
+            pendente = {"precisa_2fa": True, "desafio": criar_desafio(u.username, u.session_version),
+                        "name": u.name}
+        elif u and u.active and ok and not bloqueado:
             conn.execute(text("UPDATE users SET failed_attempts = 0, locked_until = NULL, "
                               "last_login_at = now() WHERE id = :i"), {"i": u.id})
             audit("login", u.username, ip=ip, conn=conn)
@@ -206,6 +237,8 @@ def login(request: Request, response: Response, form: OAuth2PasswordRequestForm 
                     conn.execute(text("UPDATE users SET failed_attempts = :t WHERE id = :i"),
                                  {"t": tentativas, "i": u.id})
             audit("login_falha", form.username, ip=ip, conn=conn)
+    if pendente:
+        return pendente
     if resposta is None:
         # mesma resposta para usuário inexistente, senha errada, conta bloqueada ou inativa
         raise HTTPException(401, "Usuário ou senha inválidos",
@@ -230,7 +263,9 @@ def logout(request: Request, response: Response, user: Usuario = Depends(usuario
 
 @app.get("/me")
 def me(user: Usuario = Depends(usuario_atual)):
-    return {"id": user.id, "username": user.username, "name": user.name, "role": user.role}
+    with engine.connect() as conn:
+        ativo = conn.execute(text("SELECT totp_ativo FROM users WHERE id = :i"), {"i": user.id}).scalar()
+    return {"id": user.id, "username": user.username, "name": user.name, "role": user.role, "totp_ativo": ativo}
 
 
 def _cookie_sessao(request: Request, response: Response, token: str) -> None:
@@ -244,25 +279,16 @@ def trocar_senha(body: TrocaSenha, request: Request, response: Response,
     """Troca a própria senha. Exige a senha atual: quem só tem a sessão (um navegador
     esquecido aberto) não consegue tomar a conta. As outras sessões são encerradas."""
     ip = ip_de(request)
-    agora = datetime.now(timezone.utc)
     erro = None
     with engine.begin() as conn:
         u = conn.execute(text(
             "SELECT id, password_hash, failed_attempts, locked_until, session_version "
             "FROM users WHERE id = :i FOR UPDATE"), {"i": user.id}).one()
-        if u.locked_until and u.locked_until > agora:
-            erro = (429, "Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.")
+        if _bloqueada(u):
+            erro = MUITAS_TENTATIVAS
         elif not verify_password(body.senha_atual, u.password_hash):
             # conta como tentativa de login errada: protege a senha de quem roubou só a sessão
-            tentativas = u.failed_attempts + 1
-            if tentativas >= MAX_TENTATIVAS:
-                conn.execute(text("UPDATE users SET failed_attempts = 0, locked_until = :ate WHERE id = :i"),
-                             {"ate": agora + timedelta(minutes=BLOQUEIO_MINUTOS), "i": u.id})
-                audit("conta_bloqueada", user.username, None, "senha atual errada na troca", ip, conn)
-            else:
-                conn.execute(text("UPDATE users SET failed_attempts = :t WHERE id = :i"),
-                             {"t": tentativas, "i": u.id})
-            audit("senha_falha", user.username, None, "senha atual errada", ip, conn)
+            _registrar_falha(conn, u, user.username, ip, "senha_falha", "senha atual errada")
             erro = (400, "Senha atual incorreta")
         elif body.senha_nova == body.senha_atual:
             erro = (422, "A nova senha precisa ser diferente da atual")
@@ -280,6 +306,166 @@ def trocar_senha(body: TrocaSenha, request: Request, response: Response,
     token = create_token(user.username, versao)
     _cookie_sessao(request, response, token)
     return {"ok": True, "access_token": token, "token_type": "bearer"}
+
+
+# ---------- verificação em duas etapas (TOTP) ----------
+class Desafio2FA(BaseModel):
+    desafio: str = Field(min_length=1, max_length=2000)
+    codigo: str = Field(min_length=6, max_length=20)
+
+
+class SenhaAtual(BaseModel):
+    senha_atual: str = Field(min_length=1, max_length=128)
+
+
+class Codigo(BaseModel):
+    codigo: str = Field(min_length=6, max_length=20)
+
+
+class Desativa2FA(BaseModel):
+    senha_atual: str = Field(min_length=1, max_length=128)
+    codigo: str = Field(min_length=6, max_length=20)
+
+
+_COLUNAS_2FA = ("id, password_hash, failed_attempts, locked_until, session_version, active, "
+                "totp_segredo, totp_ativo, totp_ultimo_passo, totp_recuperacao")
+_LIMPA_2FA = ("totp_segredo = NULL, totp_ativo = false, totp_ultimo_passo = NULL, totp_recuperacao = NULL")
+
+
+def _conferir_codigo(conn, u, codigo: str) -> str | None:
+    """Aceita o código do app (uma vez só) ou um código de recuperação (que é gasto).
+    Devolve como entrou, para a auditoria, ou None se o código não vale."""
+    passo = totp.verificar(u.totp_segredo, codigo, u.totp_ultimo_passo)
+    if passo is not None:
+        conn.execute(text("UPDATE users SET totp_ultimo_passo = :p WHERE id = :i"), {"p": passo, "i": u.id})
+        return "código do app"
+    restantes = list(u.totp_recuperacao or [])
+    h = totp.hash_recuperacao(codigo)
+    if len(totp.normalizar_recuperacao(codigo)) == 8 and h in restantes:
+        restantes.remove(h)
+        conn.execute(text("UPDATE users SET totp_recuperacao = CAST(:r AS jsonb) WHERE id = :i"),
+                     {"r": json.dumps(restantes), "i": u.id})
+        return f"código de recuperação (restam {len(restantes)})"
+    return None
+
+
+@app.post("/auth/2fa")
+def login_2fa(body: Desafio2FA, request: Request, response: Response):
+    """Segunda etapa do login: o desafio (senha já conferida) mais o código do app."""
+    ip = ip_de(request)
+    _limite_por_ip(ip, None)
+    expirou = (401, "A etapa do login expirou. Entre de novo com usuário e senha.")
+    lido = ler_desafio(body.desafio)
+    if not lido:
+        raise HTTPException(*expirou)
+    username, versao = lido
+    erro = resposta = None
+    with engine.begin() as conn:
+        u = conn.execute(text(f"SELECT username, name, role, {_COLUNAS_2FA} FROM users "
+                              "WHERE username = :u FOR UPDATE"), {"u": username}).one_or_none()
+        if u is None or not u.active or u.session_version != versao or not u.totp_ativo:
+            erro = expirou
+        elif _bloqueada(u):
+            erro = MUITAS_TENTATIVAS
+        else:
+            como = _conferir_codigo(conn, u, body.codigo)
+            if como is None:
+                _registrar_falha(conn, u, username, ip, "2fa_falha", "código inválido no login")
+                erro = (401, "Código inválido")
+            else:
+                conn.execute(text("UPDATE users SET failed_attempts = 0, locked_until = NULL, "
+                                  "last_login_at = now() WHERE id = :i"), {"i": u.id})
+                audit("login", username, None, "2FA: " + como, ip, conn)
+                token = create_token(username, u.session_version)
+                resposta = {"access_token": token, "token_type": "bearer", "role": u.role, "name": u.name}
+    if erro:
+        raise HTTPException(*erro)
+    _cookie_sessao(request, response, resposta["access_token"])
+    return resposta
+
+
+@app.post("/me/2fa/iniciar")
+def iniciar_2fa(body: SenhaAtual, request: Request, user: Usuario = Depends(usuario_atual)):
+    """Gera o segredo e devolve a chave para o app. Só vale depois de confirmado em /me/2fa/ativar.
+    Pede a senha: quem só tem a sessão não consegue amarrar a conta a um celular dele."""
+    ip = ip_de(request)
+    erro = None
+    with engine.begin() as conn:
+        u = conn.execute(text(f"SELECT {_COLUNAS_2FA} FROM users WHERE id = :i FOR UPDATE"), {"i": user.id}).one()
+        if _bloqueada(u):
+            erro = MUITAS_TENTATIVAS
+        elif not verify_password(body.senha_atual, u.password_hash):
+            _registrar_falha(conn, u, user.username, ip, "senha_falha", "senha atual errada ao ativar o 2FA")
+            erro = (400, "Senha atual incorreta")
+        elif u.totp_ativo:
+            erro = (409, "A verificação em duas etapas já está ativa")
+        else:
+            segredo = totp.gerar_segredo()
+            conn.execute(text("UPDATE users SET totp_segredo = :s, failed_attempts = 0 WHERE id = :i"),
+                         {"s": segredo, "i": u.id})
+            audit("2fa_iniciado", user.username, None, None, ip, conn)
+    if erro:
+        raise HTTPException(*erro)
+    return {"segredo": segredo, "uri": totp.uri(segredo, user.username), "emissor": totp.EMISSOR}
+
+
+@app.post("/me/2fa/ativar")
+def ativar_2fa(body: Codigo, request: Request, response: Response, user: Usuario = Depends(usuario_atual)):
+    """Confirma que o app foi configurado (um código atual) e liga o 2FA. Devolve os códigos de
+    recuperação uma única vez e encerra as outras sessões."""
+    ip = ip_de(request)
+    erro = None
+    with engine.begin() as conn:
+        u = conn.execute(text(f"SELECT {_COLUNAS_2FA} FROM users WHERE id = :i FOR UPDATE"), {"i": user.id}).one()
+        if u.totp_ativo:
+            erro = (409, "A verificação em duas etapas já está ativa")
+        elif not u.totp_segredo:
+            erro = (409, "Comece confirmando a senha para gerar a chave")
+        elif _bloqueada(u):
+            erro = MUITAS_TENTATIVAS
+        else:
+            passo = totp.verificar(u.totp_segredo, body.codigo)
+            if passo is None:
+                _registrar_falha(conn, u, user.username, ip, "2fa_falha", "código inválido na ativação")
+                erro = (400, "Código inválido. Confira se a hora do celular está certa e digite o código que aparece agora.")
+            else:
+                codigos = totp.gerar_recuperacao()
+                versao = u.session_version + 1
+                conn.execute(text(
+                    "UPDATE users SET totp_ativo = true, totp_ultimo_passo = :p, totp_recuperacao = CAST(:r AS jsonb), "
+                    "session_version = :v, failed_attempts = 0 WHERE id = :i"),
+                    {"p": passo, "r": json.dumps([totp.hash_recuperacao(c) for c in codigos]), "v": versao, "i": u.id})
+                audit("2fa_ativado", user.username, None, "outras sessões encerradas", ip, conn)
+    if erro:
+        raise HTTPException(*erro)
+    token = create_token(user.username, versao)
+    _cookie_sessao(request, response, token)
+    return {"ok": True, "codigos_recuperacao": codigos, "access_token": token, "token_type": "bearer"}
+
+
+@app.post("/me/2fa/desativar")
+def desativar_2fa(body: Desativa2FA, request: Request, user: Usuario = Depends(usuario_atual)):
+    """Desliga o 2FA da própria conta: exige a senha e um código (do app ou de recuperação)."""
+    ip = ip_de(request)
+    erro = None
+    with engine.begin() as conn:
+        u = conn.execute(text(f"SELECT {_COLUNAS_2FA} FROM users WHERE id = :i FOR UPDATE"), {"i": user.id}).one()
+        if not u.totp_ativo:
+            erro = (409, "A verificação em duas etapas não está ativa")
+        elif _bloqueada(u):
+            erro = MUITAS_TENTATIVAS
+        elif not verify_password(body.senha_atual, u.password_hash):
+            _registrar_falha(conn, u, user.username, ip, "senha_falha", "senha atual errada ao desativar o 2FA")
+            erro = (400, "Senha atual incorreta")
+        elif _conferir_codigo(conn, u, body.codigo) is None:
+            _registrar_falha(conn, u, user.username, ip, "2fa_falha", "código inválido ao desativar o 2FA")
+            erro = (400, "Código inválido")
+        else:
+            conn.execute(text(f"UPDATE users SET {_LIMPA_2FA}, failed_attempts = 0 WHERE id = :i"), {"i": u.id})
+            audit("2fa_desativado", user.username, None, None, ip, conn)
+    if erro:
+        raise HTTPException(*erro)
+    return {"ok": True}
 
 
 # ---------- topologia e incidentes ----------
@@ -473,7 +659,7 @@ def update_incident(incident_id: int, body: Alteracao, request: Request,
 def listar_usuarios(user: Usuario = Depends(exigir("gestor"))):
     with engine.connect() as conn:
         rows = conn.execute(text(
-            "SELECT id, username, name, role, active, last_login_at, created_at "
+            "SELECT id, username, name, role, active, last_login_at, created_at, totp_ativo "
             "FROM users ORDER BY id")).all()
     return [dict(r._mapping) for r in rows]
 
@@ -537,6 +723,25 @@ def redefinir_senha(user_id: int, body: RedefineSenha, request: Request,
             {"h": hash_password(body.senha_nova), "i": user_id})
         audit("senha_redefinida", user.username, alvo.username, "sessões encerradas; conta desbloqueada",
               ip_de(request), conn)
+    return {"id": user_id, "username": alvo.username, "ok": True}
+
+
+@app.post("/users/{user_id}/2fa/desativar")
+def remover_2fa(user_id: int, request: Request, user: Usuario = Depends(exigir("gestor"))):
+    """Para quem perdeu o celular e os códigos de recuperação: o gestor desliga o 2FA da pessoa,
+    que entra só com a senha e pode ativar de novo em Minha conta. Encerra as sessões dela."""
+    if user_id == user.id:
+        raise HTTPException(409, "Para a sua própria conta, use Minha conta (exige a senha e um código)")
+    with engine.begin() as conn:
+        alvo = conn.execute(text("SELECT username, totp_ativo FROM users WHERE id = :i FOR UPDATE"),
+                            {"i": user_id}).one_or_none()
+        if alvo is None:
+            raise HTTPException(404, "Usuário não encontrado")
+        if not alvo.totp_ativo:
+            raise HTTPException(409, "A verificação em duas etapas não está ativa para este usuário")
+        conn.execute(text(f"UPDATE users SET {_LIMPA_2FA}, session_version = session_version + 1 WHERE id = :i"),
+                     {"i": user_id})
+        audit("2fa_removido", user.username, alvo.username, "sessões encerradas", ip_de(request), conn)
     return {"id": user_id, "username": alvo.username, "ok": True}
 
 

@@ -57,10 +57,35 @@ def ler_token(token: str) -> tuple[str, int] | None:
                            options={"require": ["exp", "sub"]})
     except jwt.PyJWTError:
         return None
+    if "typ" in dados:          # desafio do 2FA (ou outro tipo): não é sessão
+        return None
     versao = dados.get("sv", 0)
     if not isinstance(dados["sub"], str) or not isinstance(versao, int):
         return None
     return dados["sub"], versao
+
+
+DESAFIO_MINUTOS = 5
+
+
+def criar_desafio(username: str, versao: int) -> str:
+    """Prova curta de que a senha já foi conferida, à espera do código do 2FA.
+    Não abre sessão: ler_token recusa qualquer token com 'typ'."""
+    agora = datetime.now(timezone.utc)
+    return jwt.encode({"sub": username, "sv": versao, "typ": "2fa", "iat": agora,
+                       "exp": agora + timedelta(minutes=DESAFIO_MINUTOS)},
+                      settings.jwt_secret, algorithm="HS256")
+
+
+def ler_desafio(token: str) -> tuple[str, int] | None:
+    try:
+        dados = jwt.decode(token, settings.jwt_secret, algorithms=["HS256"],
+                           options={"require": ["exp", "sub", "typ"]})
+    except jwt.PyJWTError:
+        return None
+    if dados.get("typ") != "2fa" or not isinstance(dados["sub"], str) or not isinstance(dados.get("sv"), int):
+        return None
+    return dados["sub"], dados["sv"]
 
 
 def decode_token(token: str) -> str | None:
