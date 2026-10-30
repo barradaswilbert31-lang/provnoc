@@ -9,7 +9,8 @@ BASE = dict(database_url="postgresql+pg8000://u:p@localhost/db", jwt_secret="x" 
 @pytest.fixture(autouse=True)
 def sem_snmp_no_ambiente(monkeypatch):
     """Isola o teste do .env e das variáveis de ambiente de quem está desenvolvendo."""
-    for nome in ("SNMP_COMMUNITY", "SNMP_PORT", "SNMP_TIMEOUT"):
+    for nome in ("SNMP_COMMUNITY", "SNMP_PORT", "SNMP_TIMEOUT", "SNMP_VERSION", "SNMP_USER",
+                 "SNMP_AUTH_PROTOCOL", "SNMP_AUTH_PASSWORD"):
         monkeypatch.delenv(nome, raising=False)
 
 

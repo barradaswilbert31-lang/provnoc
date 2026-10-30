@@ -133,3 +133,16 @@ class Alert(Base):
     kind: Mapped[str] = mapped_column(String(20), default="fora_do_ar", server_default="fora_do_ar")
     incident_id: Mapped[int | None] = mapped_column(ForeignKey("incidents.id"), index=True)
     suppressed: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
+
+class Collector(Base):
+    """Coletor remoto: roda na rede do provedor e envia as medições por HTTPS."""
+    __tablename__ = "collectors"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(30), unique=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)  # sha256 do token; o token não é guardado
+    active: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_ip: Mapped[str | None] = mapped_column(String(45))

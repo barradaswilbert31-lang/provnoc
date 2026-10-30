@@ -227,3 +227,7 @@ node_modules/
 ~$*.docx
 
 backend/.snmpsim.json
+# coletor remoto: token do agente e certificados de laboratório
+agente.env
+*.pem
+*.key

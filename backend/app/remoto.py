@@ -1,0 +1,176 @@
+"""Coletores remotos: registro, autenticação por token e recebimento dos lotes de medições.
+
+O coletor roda dentro da rede do provedor e abre a conexão (HTTPS de saída). A plataforma
+nunca entra na rede do provedor (documento técnico, seção 6.2, modelo A).
+"""
+import hashlib
+import re
+import secrets
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+
+from pydantic import BaseModel, Field
+from sqlalchemy import text
+from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
+
+from .collector import alvos, aplicar
+from .locks import trava
+
+NOME_COLETOR = re.compile(r"[a-z0-9][a-z0-9._-]{2,29}")
+PREFIXO = "pnc_"                          # facilita achar um token vazado em logs ou commits
+TOLERANCIA_RELOGIO = timedelta(seconds=120)   # lote mais velho que isso não decide estado
+SEM_SINAL_APOS = timedelta(seconds=180)       # 3 ciclos de 60 s sem lote = coletor sem sinal
+
+
+class NomeInvalido(ValueError):
+    pass
+
+
+class NomeRepetido(ValueError):
+    pass
+
+
+class LoteForaDoTempo(ValueError):
+    pass
+
+
+@dataclass
+class Coletor:
+    id: int
+    name: str
+
+
+# ---------- formato do lote (seção 11.1 do documento técnico) ----------
+class Icmp(BaseModel):
+    ok: bool
+    rtt_ms: float | None = Field(None, ge=0, le=60000)
+
+
+class Snmp(BaseModel):
+    ok: bool
+    rtt_ms: float | None = Field(None, ge=0, le=60000)
+    uptime_s: int | None = Field(None, ge=0)
+    if_status: int | None = Field(None, ge=1, le=7)   # ifOperStatus
+
+
+class Item(BaseModel):
+    device: str = Field(min_length=1, max_length=100)
+    icmp: Icmp
+    snmp: Snmp | None = None
+
+
+class Lote(BaseModel):
+    sent_at: datetime
+    items: list[Item] = Field(default_factory=list, max_length=2000)
+
+
+# ---------- tokens ----------
+def hash_token(token: str) -> str:
+    # O token tem 256 bits aleatórios: um sha256 basta (não é senha escolhida por pessoa,
+    # então scrypt não acrescenta proteção e deixaria cada lote lento).
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def registrar(engine: Engine, nome: str) -> tuple[int, str]:
+    """Cria o coletor e devolve (id, token). O token só existe aqui: o banco guarda o hash."""
+    if not NOME_COLETOR.fullmatch(nome):
+        raise NomeInvalido("Nome inválido: use 3 a 30 caracteres entre a-z, 0-9, ponto, _ e -")
+    token = PREFIXO + secrets.token_urlsafe(32)
+    try:
+        with engine.begin() as conn:
+            cid = conn.execute(text(
+                "INSERT INTO collectors (name, token_hash) VALUES (:n, :h) RETURNING id"),
+                {"n": nome, "h": hash_token(token)}).scalar_one()
+    except IntegrityError:
+        raise NomeRepetido("Já existe um coletor com esse nome")
+    return cid, token
+
+
+def autenticar(engine: Engine, token: str) -> Coletor | None:
+    if not token.startswith(PREFIXO) or len(token) > 100:
+        return None
+    with engine.connect() as conn:
+        r = conn.execute(text("SELECT id, name FROM collectors WHERE token_hash = :h AND active"),
+                         {"h": hash_token(token)}).one_or_none()
+    return Coletor(r.id, r.name) if r else None
+
+
+def revogar(engine: Engine, cid: int) -> str | None:
+    """Desativa o coletor (o token deixa de valer na hora). Devolve o nome, ou None se não existe."""
+    with engine.begin() as conn:
+        return conn.execute(text(
+            "UPDATE collectors SET active = false, revoked_at = coalesce(revoked_at, now()) "
+            "WHERE id = :i RETURNING name"), {"i": cid}).scalar_one_or_none()
+
+
+def listar(engine: Engine) -> list[dict]:
+    agora = datetime.now(timezone.utc)
+    with engine.connect() as conn:
+        linhas = conn.execute(text(
+            "SELECT id, name, active, created_at, revoked_at, last_seen_at, last_ip "
+            "FROM collectors ORDER BY name")).all()
+    saida = []
+    for r in linhas:
+        if not r.active:
+            situacao = "revogado"
+        elif r.last_seen_at is None:
+            situacao = "nunca_enviou"
+        elif agora - r.last_seen_at > SEM_SINAL_APOS:
+            situacao = "sem_sinal"   # alerta sobre a coleta, e não sobre a rede
+        else:
+            situacao = "ok"
+        saida.append({"id": r.id, "nome": r.name, "situacao": situacao,
+                      "criado_em": r.created_at, "revogado_em": r.revoked_at,
+                      "ultimo_sinal": r.last_seen_at, "ultimo_ip": r.last_ip})
+    return saida
+
+
+# ---------- configuração e lotes ----------
+def configuracao(engine: Engine, intervalo: int) -> dict:
+    """O que o coletor deve medir: só equipamentos com IP (CTOs são passivas)."""
+    return {"intervalo": intervalo,
+            "alvos": [{"name": a["name"], "ip": a["ip"], "if_index": a["if_index"]}
+                      for a in alvos(engine) if a["ip"]]}
+
+
+def _sinal(engine: Engine, coletor: Coletor, ip: str | None) -> None:
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE collectors SET last_seen_at = now(), last_ip = :ip WHERE id = :i"),
+                     {"ip": ip, "i": coletor.id})
+
+
+def receber(engine: Engine, coletor: Coletor, lote: Lote, ip: str | None) -> dict:
+    """Registra o sinal do coletor e aplica o lote como um ciclo de coleta.
+
+    Lote vazio é só sinal de vida (heartbeat). Equipamentos desconhecidos ou sem IP são ignorados.
+    """
+    sent_at = lote.sent_at if lote.sent_at.tzinfo else lote.sent_at.replace(tzinfo=timezone.utc)
+    if abs(datetime.now(timezone.utc) - sent_at) > TOLERANCIA_RELOGIO:
+        # Lote atrasado (fila depois de queda de rede) ou relógio errado: aplicar agora
+        # mudaria estados com base em dados velhos.
+        raise LoteForaDoTempo("sent_at fora da tolerância de 120 s: confira o relógio do coletor")
+    _sinal(engine, coletor, ip)
+    if not lote.items:
+        return {"aplicado": False, "motivo": "sinal de vida", "ignorados": []}
+
+    todos = alvos(engine)
+    com_ip = {a["name"] for a in todos if a["ip"]}
+    diretos: dict[str, bool] = {}
+    amostras: dict[str, dict] = {}
+    ignorados = []
+    for it in lote.items:
+        if it.device not in com_ip:
+            ignorados.append(it.device)
+            continue
+        snmp_ok = bool(it.snmp and it.snmp.ok)
+        diretos[it.device] = it.icmp.ok or snmp_ok
+        if snmp_ok:
+            amostras[it.device] = {"rtt_ms": it.snmp.rtt_ms, "uptime_s": it.snmp.uptime_s,
+                                   "if_status": it.snmp.if_status}
+
+    with trava(engine, "ciclo") as consegui:
+        if not consegui:
+            return {"aplicado": False, "motivo": "outro ciclo em andamento", "ignorados": ignorados}
+        mudancas = aplicar(engine, diretos, amostras, todos)
+    return {"aplicado": True, "mudancas": mudancas, "ignorados": ignorados[:50]}
