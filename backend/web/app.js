@@ -16,7 +16,9 @@ const TIPOS = { router: "Roteador", pop: "POP", olt: "OLT", cto: "CTO", switch: 
 const ESTADO_EQ = { up: "online", down: "fora do ar", unknown: "desconhecido" };
 
 const raiz = document.getElementById("app");
-const state = { token: sessionStorage.getItem("provnoc_token"), user: null,
+// A sessão fica num cookie HttpOnly: o JavaScript não lê o token, então um script injetado
+// não consegue roubá-lo. state.user só diz se há alguém logado.
+const state = { user: null,
                 filtro: "todos", alvo: "OLT-02", csv: "", previa: null,
                 origem: "csv", ignorados: null };
 
@@ -36,16 +38,20 @@ function h(tag, props = {}, ...filhos) {
 }
 
 async function api(caminho, { method = "GET", json, body } = {}) {
-  const headers = {};
-  if (state.token) headers.Authorization = "Bearer " + state.token;
+  // X-ProvNOC: outro site não consegue enviar este cabeçalho (proteção contra CSRF)
+  const headers = { "X-ProvNOC": "1" };
   if (json !== undefined) { headers["Content-Type"] = "application/json"; body = JSON.stringify(json); }
-  const r = await fetch(caminho, { method, headers, body });
-  if (r.status === 401 && state.token) { sair(); throw new Error("Sessão expirada. Entre novamente."); }
+  const r = await fetch(caminho, { method, headers, body, credentials: "same-origin" });
+  if (r.status === 401 && state.user) {
+    state.user = null;
+    setTimeout(desenhar);
+    throw Object.assign(new Error("Sessão expirada. Entre novamente."), { status: 401 });
+  }
   const dados = await r.json().catch(() => null);
   if (!r.ok) {
     const d = dados && dados.detail;
-    throw new Error(typeof d === "string" ? d
-      : Array.isArray(d) ? d.map(x => x.msg).join("; ") : "Erro " + r.status);
+    throw Object.assign(new Error(typeof d === "string" ? d
+      : Array.isArray(d) ? d.map(x => x.msg).join("; ") : "Erro " + r.status), { status: r.status });
   }
   return dados;
 }
@@ -62,9 +68,9 @@ function toast(msg, tipo = "bad") {
   setTimeout(() => t.remove(), 6000);
 }
 
-function sair() {
-  sessionStorage.removeItem("provnoc_token");
-  state.token = null;
+async function sair() {
+  // logout no servidor: o token deixa de valer, mesmo se alguém tiver copiado o cookie
+  try { await api("/auth/logout", { method: "POST" }); } catch (e) { /* já estava fora */ }
   state.user = null;
   location.hash = "#/";
   desenhar();
@@ -104,9 +110,7 @@ function telaLogin(erro = "") {
       try {
         const r = await api("/auth/login", { method: "POST",
           body: new URLSearchParams({ username: usuario.value.trim(), password: senha.value }) });
-        sessionStorage.setItem("provnoc_token", r.access_token);
-        state.token = r.access_token;
-        state.user = null;
+        state.user = null;   // o cookie de sessão já veio na resposta; /me confirma quem entrou
         location.hash = "#/dashboard";
         desenhar();
       } catch (e) {
@@ -321,7 +325,7 @@ async function telaIncidente(id) {
             h("time", {}, quando(e.at) + " · " + e.author), h("span", {}, e.description))))),
       ], "incidentes");
   } catch (e) {
-    if (!state.token) throw e;
+    if (!state.user) throw e;
     return shell("Incidente", "", [], h("div", { class: "card" },
       h("div", { class: "notice bad", role: "alert" }, e.message),
       h("p", {}, h("a", { href: "#/incidentes" }, "← Voltar para a lista"))), "incidentes");
@@ -575,7 +579,7 @@ async function telaEquipamento(arg) {
       api("/devices/" + encodeURIComponent(nome)),
       api("/devices/" + encodeURIComponent(nome) + "/measurements?limit=60")]);
   } catch (e) {
-    if (!state.token) throw e;
+    if (!state.user) throw e;
     return shell("Equipamento", "", [voltar], h("div", { class: "card" },
       h("div", { class: "notice bad", role: "alert" }, e.message),
       h("p", {}, h("a", { href: "#/topologia" }, "← Voltar para a topologia"))), "topologia");
@@ -655,21 +659,26 @@ function telaPorRota(nome, arg) {
 let sequencia = 0;
 async function desenhar() {
   const minha = ++sequencia;
-  if (!state.token) { raiz.replaceChildren(telaLogin()); return; }
+  if (!state.user) {
+    try { state.user = await api("/me"); }
+    catch (e) {
+      if (minha === sequencia) raiz.replaceChildren(telaLogin(e.status === 401 ? "" : e.message));
+      return;
+    }
+  }
   try {
-    if (!state.user) state.user = await api("/me");
     const [, nome = "dashboard", arg] = location.hash.split("/");
     const tela = await telaPorRota(nome, arg);
     if (minha === sequencia) raiz.replaceChildren(tela);
   } catch (e) {
-    if (minha === sequencia && state.token) raiz.replaceChildren(telaErro(e.message));
+    if (minha === sequencia && state.user) raiz.replaceChildren(telaErro(e.message));
   }
 }
 
 window.addEventListener("hashchange", desenhar);
 setInterval(() => {
   const digitando = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement && document.activeElement.tagName);
-  if (!state.token || document.hidden || digitando || location.hash.startsWith("#/usuarios") || location.hash.startsWith("#/importar")) return;
+  if (!state.user || document.hidden || digitando || location.hash.startsWith("#/usuarios") || location.hash.startsWith("#/importar")) return;
   desenhar();
 }, 10000);
 desenhar();

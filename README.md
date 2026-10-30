@@ -50,3 +50,11 @@ O Zabbix não guarda a hierarquia da rede, então ela vem de tags em cada host:
 O IP vem da interface principal do host (SNMP de preferência). Tag ausente não apaga dado: para um equipamento que já existe, vale o pai, o IP e os clientes atuais. Ficam de fora, com o motivo na tela, hosts sem `provnoc:tipo`, hosts novos sem `provnoc:pai` e hosts desativados.
 
 No Zabbix, crie um token de API (Usuários → Tokens de API) para um usuário com permissão só de leitura nos grupos que interessam. `ZABBIX_GROUP` limita a leitura a um grupo; `ZABBIX_CA_FILE` aceita um certificado próprio. `http://` só é aceito para localhost.
+
+## Sessão e HTTPS
+
+- **Cookie HttpOnly:** ao entrar, a interface recebe a sessão num cookie `HttpOnly`, `SameSite=Strict` (e `Secure` em HTTPS). O JavaScript da página não lê o token, então um script injetado não consegue roubá-lo. Scripts e integrações continuam usando o token do corpo da resposta no cabeçalho `Authorization: Bearer`.
+- **CSRF:** com o cookie, todo pedido que altera dados precisa do cabeçalho `X-ProvNOC: 1`, que outro site não consegue enviar. Pedidos recusados vão para a auditoria (`csrf_recusado`).
+- **Logout real:** `POST /auth/logout` invalida todos os tokens já emitidos para o usuário (em todos os navegadores), e não só apaga o cookie.
+- **Limite por IP:** 20 falhas de login de um mesmo endereço em 15 minutos bloqueiam novas tentativas desse endereço (HTTP 429), antes de verificar a senha. Continua valendo o bloqueio da conta após 5 erros. Atrás de um proxy reverso, rode o uvicorn com `--proxy-headers --forwarded-allow-ips <IP do proxy>` para o limite ver o IP real.
+- **HTTPS:** rode a API com certificado (`--ssl-keyfile` e `--ssl-certfile`, como na seção do coletor remoto) ou atrás de um proxy com TLS. Em HTTPS a API envia `Strict-Transport-Security` e marca o cookie como `Secure`.

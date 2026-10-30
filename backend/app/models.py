@@ -92,6 +92,7 @@ class User(Base):
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    session_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # logout incrementa
 
     __table_args__ = (
         CheckConstraint("role IN ('noc','tecnico','gestor')", name="ck_users_role"),
@@ -108,6 +109,9 @@ class AuditLog(Base):
     object: Mapped[str | None] = mapped_column(String(120))
     detail: Mapped[str | None] = mapped_column(Text)
     ip: Mapped[str | None] = mapped_column(String(45))
+
+    # o limite de tentativas de login por IP conta as falhas recentes de um endereço
+    __table_args__ = (Index("ix_audit_log_ip_action_at", "ip", "action", "at"),)
 
 
 class Measurement(Base):
