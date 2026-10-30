@@ -199,7 +199,8 @@ function shell(titulo, subtitulo, acoes, conteudo, ativo) {
                     ["incidentes", "Incidentes", "alerta"]];
   const admin = [];
   if (["noc", "gestor"].includes(state.user.role)) {
-    admin.push(["importar", "Importar topologia", "importar"], ["coletores", "Coleta e coletores", "pulso"]);
+    admin.push(["importar", "Importar topologia", "importar"], ["coletores", "Coleta e coletores", "pulso"],
+               ["backup", "Backup", "banco"]);
   }
   if (state.user.role === "gestor") admin.push(["usuarios", "Usuários e perfis", "pessoas"]);
   const link = ([id, nome, ic]) => h("a", { href: "#/" + id, class: "nav" + (id === ativo ? " on" : ""),
@@ -1158,6 +1159,62 @@ async function telaColetores() {
     [state.tokenNovo && gestor ? painelToken(state.tokenNovo) : null, agendador, coletores], "coletores");
 }
 
+// ---------- backup do banco ----------
+function tamanho(bytes) {
+  if (bytes < 1024) return bytes + " B";
+  if (bytes < 1048576) return (bytes / 1024).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " KB";
+  return (bytes / 1048576).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " MB";
+}
+
+async function telaBackup() {
+  const gestor = state.user.role === "gestor";
+  const b = await api("/backups");
+  const info = linhas => h("dl", { class: "info" }, linhas.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
+  const u = b.ultimo_registro;
+  const ultimo = h("div", { class: "card" },
+    h("div", { class: "card-cab" }, h("h3", {}, icone("banco"), "Último backup"),
+      u ? chip(u.ok ? "Concluído" : "Falhou", u.ok ? "ok" : "bad") : chip("Nenhum ainda", "warn")),
+    u ? [
+      info([
+        ["Quando", h("span", { title: quando(u.em) }, quando(u.em) + " (" + atras(u.em) + ")")],
+        ["Feito por", u.por === "agendador" ? "agendador (automático)" : u.por === "cli" ? "linha de comando" : u.por],
+        ...(u.ok ? [["Arquivo", h("span", { class: "mono" }, u.arquivo)], ["Conteúdo", u.detalhe]] : []),
+      ]),
+      u.ok ? null : h("div", { class: "notices" }, h("div", { class: "notice bad" }, icone("erro"),
+        h("span", {}, "Erro: " + (u.detalhe || "sem detalhe")))),
+    ] : vazio("banco", "Nenhum backup registrado",
+      gestor ? "Faça o primeiro agora pelo botão abaixo ou ligue o backup automático." : "O gestor pode fazer o primeiro backup."),
+    gestor ? h("div", { class: "chips secao" },
+      botao("Fazer backup agora", async () => {
+        try {
+          const r = await api("/backups", { method: "POST" });
+          toast("Backup feito: " + r.linhas + " linhas, " + tamanho(r.tamanho)
+            + (r.restauracao === "ok" ? ", restauração conferida." : "."), "ok");
+        } catch (e) { toast(e.message); }
+        await desenhar(true);
+      }, "primary", "banco"),
+      h("span", { class: "muted" }, b.testa_restauracao ? "Leva alguns segundos: o backup é restaurado num banco temporário e conferido." : "")) : null);
+  const config = h("div", { class: "card" },
+    h("div", { class: "card-cab" }, h("h3", {}, icone("relogio"), "Backup automático"),
+      chip(b.automatico ? "Ligado" : "Desligado", b.automatico ? "ok" : "mute")),
+    info([
+      ["Frequência", "a cada " + b.intervalo_horas + " h" + (b.automatico ? "" : " (quando ligado)")],
+      ["Guardados", b.guardados + " de " + b.manter + " (os mais antigos são apagados)"],
+      ["Teste de restauração", b.testa_restauracao ? "a cada backup, num banco temporário" : "desligado"],
+    ]),
+    b.automatico ? null : h("p", { class: "muted secao" }, "Para ligar, use BACKUP_ENABLED=true e SCHEDULER_ENABLED=true no .env "
+      + "da plataforma e reinicie a API. Sem o agendador, rode python -m app.cli backup (por exemplo, pelo agendador de tarefas do sistema)."));
+  const como = h("div", { class: "card" },
+    h("h3", {}, icone("info"), "Como funciona"),
+    h("ul", { class: "passos lista" },
+      h("li", {}, "O backup é uma cópia de todas as tabelas no mesmo instante, num arquivo .zip com a versão do banco e o SHA-256 de cada tabela. Não depende do pg_dump."),
+      h("li", {}, "O teste de restauração cria um banco temporário, restaura o backup, confere o conteúdo tabela por tabela e apaga o banco."),
+      h("li", {}, "Os arquivos ficam na pasta BACKUP_DIR do servidor. Eles contêm usuários e auditoria: guarde uma cópia fora do servidor, com acesso restrito."),
+      h("li", {}, "Restaurar é feito pelo terminal, num banco novo e vazio: python -m app.cli backup-restaurar ARQUIVO --destino URL. "
+        + "Pela interface não há restauração, para ninguém sobrescrever o banco em uso com um clique.")));
+  return shell("Backup", "Cópias do banco de dados, com teste de restauração", [], [ultimo, config, como], "backup");
+}
+
 const IF_TEXTO = { 1: "no ar", 2: "caída", 3: "em teste", 4: "desconhecida", 5: "dormente",
                    6: "ausente", 7: "camada inferior caída" };
 const ESTADO_TEXTO = { up: "No ar", down: "Fora do ar", unknown: "Desconhecido" };
@@ -1286,6 +1343,7 @@ function telaPorRota(nome, arg) {
     case "importar": return ["noc", "gestor"].includes(state.user.role) ? telaImportar() : telaDashboard();
     case "equipamento": return telaEquipamento(arg);
     case "coletores": return ["noc", "gestor"].includes(state.user.role) ? telaColetores() : telaDashboard();
+    case "backup": return ["noc", "gestor"].includes(state.user.role) ? telaBackup() : telaDashboard();
     case "conta": return telaConta();
     default: return telaDashboard();
   }

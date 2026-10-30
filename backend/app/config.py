@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, SecretStr, field_validator, model_validator
@@ -24,6 +25,12 @@ class Settings(BaseSettings):
     scheduler_mode: str = "coleta"        # "coleta" (rede real) ou "simulacao" (laboratório)
     scheduler_interval: int = 60          # segundos entre o início de um ciclo e o do próximo
     retention_days: int = 30              # 0 desliga a limpeza automática
+    # backup do banco feito pelo agendador (também há o comando python -m app.cli backup)
+    backup_enabled: bool = False
+    backup_dir: str = str(Path(__file__).resolve().parents[2] / "backups")   # fora do git
+    backup_keep: int = 7                  # quantos arquivos guardar (os mais antigos são apagados)
+    backup_interval_hours: int = 24
+    backup_test_restore: bool = True      # restaura cada backup num banco temporário e confere
     zabbix_url: str | None = None         # importação de topologia pelo Zabbix (somente leitura)
     zabbix_token: SecretStr | None = None
     zabbix_group: str | None = None       # vazio: todos os hosts que o token enxerga

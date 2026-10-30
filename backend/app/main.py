@@ -19,7 +19,7 @@ from .db import engine
 from .incidents import _evento, codigo, historico, listar, metricas, sync_incidents
 from .repository import load_rede, restore_all, save_status
 from .security import DUMMY_HASH, create_token, criar_desafio, hash_password, ler_desafio, verify_password
-from . import totp
+from . import backup, totp
 import json
 from .cycle import DOWN_AFTER, inject_fault, repair_fault, run_cycle, streaks
 from .topology_import import (DesfazerRecusado, ImportacaoInexistente, ImportacaoInvalida,
@@ -37,6 +37,11 @@ agendador = None
 mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("text/css", ".css")
 
+def _config_backup() -> dict:
+    return {"pasta": settings.backup_dir, "manter": settings.backup_keep,
+            "horas": settings.backup_interval_hours, "testar": settings.backup_test_restore}
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global agendador
@@ -49,12 +54,18 @@ async def lifespan(app: FastAPI):
             intervalo=settings.scheduler_interval,
             retencao_dias=settings.retention_days,
             simulacao_habilitada=settings.enable_simulation,
+            backup=_config_backup() if settings.backup_enabled else None,
         )
         agendador.start()
         log.info("coleta automática ligada: %s a cada %ss",
                  settings.scheduler_mode, settings.scheduler_interval)
+        if settings.backup_enabled:
+            log.info("backup automático a cada %sh em %s", settings.backup_interval_hours, settings.backup_dir)
     else:
         log.info("coleta automática desligada (SCHEDULER_ENABLED=false)")
+        if settings.backup_enabled:
+            log.warning("BACKUP_ENABLED=true precisa do agendador (SCHEDULER_ENABLED=true); "
+                        "sem ele, use python -m app.cli backup")
     yield
     if agendador is not None:
         agendador.parar()
@@ -875,6 +886,29 @@ def estado_do_agendador(user: Usuario = Depends(exigir("noc", "gestor"))):
     if agendador is None:
         return {"ativo": False, "modo": None, "motivo": "coleta automática desligada"}
     return agendador.estado()
+
+
+# ---------- backup do banco ----------
+@app.get("/backups")
+def estado_dos_backups(user: Usuario = Depends(exigir("noc", "gestor"))):
+    """Último backup, quantos estão guardados e a configuração (NOC e gestor)."""
+    return {"automatico": bool(settings.backup_enabled and agendador is not None),
+            "intervalo_horas": settings.backup_interval_hours, "manter": settings.backup_keep,
+            "testa_restauracao": settings.backup_test_restore,
+            **backup.resumo(engine, settings.backup_dir)}
+
+
+@app.post("/backups")
+def fazer_backup(request: Request, user: Usuario = Depends(exigir("gestor"))):
+    """Backup agora, com o teste de restauração se estiver ligado (gestor). Leva alguns segundos."""
+    try:
+        info = backup.executar(engine, settings.backup_dir, settings.backup_keep,
+                               settings.backup_test_restore, quem=user.username, ip=ip_de(request))
+    except Exception as e:
+        raise HTTPException(500, f"O backup falhou: {e}")
+    if info.get("pulado"):
+        raise HTTPException(409, "Já há um backup em andamento. Tente de novo em alguns segundos.")
+    return info
 
 
 # ---------- coletores remotos ----------

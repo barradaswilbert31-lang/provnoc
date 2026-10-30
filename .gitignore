@@ -231,3 +231,6 @@ backend/.snmpsim.json
 agente.env
 *.pem
 *.key
+
+# backups do banco (dados de usuários e auditoria: nunca no git)
+backups/
