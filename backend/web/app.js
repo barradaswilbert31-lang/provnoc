@@ -103,6 +103,7 @@ const ICONES = {
   arquivo: ["M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z", "M14 2v6h6", "M8 13h8", "M8 17h5"],
   relogio: ["M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z", "M12 6v6l4 2"],
   check: ["M20 6 9 17l-5-5"],
+  chave: ["M7.5 12a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z", "M10 13l9-9", "M15 8l3 3", "M17.5 5.5l2 2"],
 };
 
 function icone(nome, classe = "ic") {
@@ -191,7 +192,7 @@ async function sair() {
 }
 
 // telas que se atualizam sozinhas a cada 10 s (ver o setInterval no fim do arquivo)
-const SEM_ATUALIZACAO = ["usuarios", "importar"];
+const SEM_ATUALIZACAO = ["usuarios", "importar", "conta"];
 
 function shell(titulo, subtitulo, acoes, conteudo, ativo) {
   const operacao = [["dashboard", "Dashboard", "painel"], ["topologia", "Topologia", "rede"],
@@ -222,8 +223,11 @@ function shell(titulo, subtitulo, acoes, conteudo, ativo) {
         h("span", { class: "nav-titulo" }, "Operação"), operacao.map(link),
         admin.length ? [h("span", { class: "nav-titulo" }, "Administração"), ...admin.map(link)] : null),
       h("div", { class: "me" },
-        h("div", { class: "me-id" }, h("span", { class: "avatar", "aria-hidden": "true" }, iniciais(state.user.name)),
-          h("div", { class: "me-txt" }, h("strong", {}, state.user.name), h("span", {}, "Perfil: " + PERFIL[state.user.role]))),
+        h("a", { class: "me-id" + (ativo === "conta" ? " on" : ""), href: "#/conta", title: "Minha conta: dados e troca de senha",
+                 "aria-current": ativo === "conta" ? "page" : false },
+          h("span", { class: "avatar", "aria-hidden": "true" }, iniciais(state.user.name)),
+          h("div", { class: "me-txt" }, h("strong", {}, state.user.name), h("span", {}, "Perfil: " + PERFIL[state.user.role])),
+          icone("chave", "ic me-chave")),
         h("div", { class: "me-acoes" },
           h("button", { class: "btn ghost icone", type: "button", onclick: trocarTema,
             "aria-label": escuro ? "Usar tema claro" : "Usar tema escuro", title: escuro ? "Tema claro" : "Tema escuro" },
@@ -277,7 +281,8 @@ function telaLogin(erro = "") {
     msg,
     h("label", { for: "usuario" }, "Usuário", usuario),
     h("label", { for: "senha" }, "Senha", h("span", { class: "senha-campo" }, senha, mostrar)),
-    entrar);
+    entrar,
+    h("p", { class: "dica-login" }, "Esqueceu a senha ou a conta foi bloqueada? Peça ao gestor para redefinir a senha."));
   form.addEventListener("submit", () => entrar.classList.add("ocupado"));
   const ponto = (ic, titulo, texto) => h("li", {}, icone(ic), h("div", {}, h("strong", {}, titulo), h("span", {}, texto)));
   return h("div", { class: "entrada" },
@@ -544,6 +549,99 @@ async function editarUsuario(id, corpo) {
   desenhar();
 }
 
+// campo de senha com botão Mostrar/Ocultar
+function campoSenha(id, autocomplete) {
+  const entrada = h("input", { id, type: "password", required: "", maxlength: "128", autocomplete });
+  const mostrar = h("button", { class: "btn ghost", type: "button", "aria-controls": id, "aria-pressed": "false",
+    onclick: () => {
+      const ver = entrada.type === "password";
+      entrada.type = ver ? "text" : "password";
+      mostrar.textContent = ver ? "Ocultar" : "Mostrar";
+      mostrar.setAttribute("aria-pressed", String(ver));
+    } }, "Mostrar");
+  return { entrada, caixa: h("span", { class: "senha-campo" }, entrada, mostrar) };
+}
+
+// recuperação de acesso: o gestor define uma senha nova para outra pessoa
+function painelRedefinir(alvo) {
+  const nova = campoSenha("r-senha", "new-password");
+  nova.entrada.minLength = 12;
+  const form = h("form", { class: "card form destaque-card", onsubmit: async ev => {
+      ev.preventDefault();
+      const enviar = ev.target.querySelector("[type=submit]");
+      enviar.disabled = true;
+      enviar.classList.add("ocupado");
+      try {
+        await api("/users/" + alvo.id + "/senha", { method: "POST", json: { senha_nova: nova.entrada.value } });
+        state.redefinir = null;
+        toast("Senha de " + alvo.username + " redefinida. As sessões abertas dessa pessoa foram encerradas.", "ok");
+        await desenhar();
+      } catch (e) {
+        toast(e.message);
+        enviar.disabled = false;
+        enviar.classList.remove("ocupado");
+      }
+    } },
+    h("div", { class: "form-cab" }, h("h3", {}, icone("chave"), "Redefinir a senha de " + alvo.name + " (" + alvo.username + ")"),
+      h("p", { class: "muted" }, "Use quando a pessoa esqueceu a senha ou a conta foi bloqueada. A conta é desbloqueada, "
+        + "as sessões abertas dela são encerradas e a ação fica no log de auditoria. Passe a senha à pessoa por um canal seguro "
+        + "e peça que ela troque em Minha conta.")),
+    h("label", { for: "r-senha" }, "Nova senha", nova.caixa,
+      h("span", { class: "dica" }, "Mínimo de 12 caracteres, sem o nome de usuário")),
+    h("div", { class: "form-fim" },
+      botao("Cancelar", () => { state.redefinir = null; desenhar(true); }, "ghost"),
+      h("button", { class: "btn primary", type: "submit" }, icone("chave"), "Redefinir senha")));
+  setTimeout(() => nova.entrada.focus());
+  return form;
+}
+
+async function telaConta() {
+  const u = state.user;
+  const atual = campoSenha("s-atual", "current-password");
+  const nova = campoSenha("s-nova", "new-password");
+  const repete = campoSenha("s-repete", "new-password");
+  nova.entrada.minLength = 12;
+  repete.entrada.minLength = 12;
+  const erro = h("div", { class: "notice bad form-cab", role: "alert", hidden: true });
+  const conferir = () => repete.entrada.setCustomValidity(
+    repete.entrada.value && repete.entrada.value !== nova.entrada.value ? "As duas senhas novas não são iguais" : "");
+  nova.entrada.addEventListener("input", conferir);
+  repete.entrada.addEventListener("input", conferir);
+  const form = h("form", { class: "card form", onsubmit: async ev => {
+      ev.preventDefault();
+      conferir();
+      if (!ev.target.reportValidity()) return;
+      const enviar = ev.target.querySelector("[type=submit]");
+      enviar.disabled = true;
+      enviar.classList.add("ocupado");
+      erro.hidden = true;
+      try {
+        await api("/me/senha", { method: "POST", json: { senha_atual: atual.entrada.value, senha_nova: nova.entrada.value } });
+        ev.target.reset();
+        toast("Senha alterada. As outras sessões abertas com a sua conta foram encerradas.", "ok");
+      } catch (e) {
+        erro.replaceChildren(icone("erro"), h("span", {}, e.message));
+        erro.hidden = false;
+        if (e.status === 400) { atual.entrada.value = ""; atual.entrada.focus(); }
+      } finally { enviar.disabled = false; enviar.classList.remove("ocupado"); }
+    } },
+    h("div", { class: "form-cab" }, h("h3", {}, icone("chave"), "Trocar senha"),
+      h("p", { class: "muted" }, "Pedimos a senha atual para que ninguém troque a sua senha usando um navegador que ficou aberto. "
+        + "Ao trocar, as outras sessões abertas com a sua conta são encerradas; esta continua.")),
+    erro,
+    h("label", { for: "s-atual" }, "Senha atual", atual.caixa),
+    h("label", { for: "s-nova" }, "Nova senha", nova.caixa, h("span", { class: "dica" }, "Mínimo de 12 caracteres, sem o seu nome de usuário")),
+    h("label", { for: "s-repete" }, "Repita a nova senha", repete.caixa),
+    h("div", { class: "form-fim" }, h("button", { class: "btn primary", type: "submit" }, icone("check"), "Trocar senha")));
+  const info = linhas => h("dl", { class: "info" }, linhas.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
+  return shell("Minha conta", "Seus dados de acesso", [], [
+    h("div", { class: "card" }, h("h3", {}, icone("pessoas"), "Seus dados"),
+      info([["Nome", u.name], ["Usuário", h("span", { class: "mono" }, u.username)], ["Perfil", PERFIL[u.role]]]),
+      h("p", { class: "muted secao" }, "Nome e perfil são alterados pelo gestor.")),
+    form,
+  ], "conta");
+}
+
 async function telaUsuarios() {
   const [usuarios, log] = await Promise.all([api("/users"), api("/audit?limit=50")]);
   const campo = {
@@ -580,13 +678,19 @@ async function telaUsuarios() {
         Object.entries(PERFIL).map(([v, t]) => h("option", { value: v, selected: v === u.role }, t)))),
       celula("Ativo", chip(u.active ? "Ativo" : "Inativo", u.active ? "ok" : "mute")),
       celula("Último acesso", quando(u.last_login_at)),
-      celula("", botao(u.active ? "Desativar" : "Ativar", () => editarUsuario(u.id, { active: !u.active }), "ghost"))))));
+      celula("", h("div", { class: "actions" },
+        u.id !== state.user.id ? botao("Redefinir senha", () => {
+          state.redefinir = { id: u.id, username: u.username, name: u.name };
+          desenhar(true);
+        }, "ghost", "chave") : null,
+        botao(u.active ? "Desativar" : "Ativar", () => editarUsuario(u.id, { active: !u.active }), "ghost")))))));
   const tLog = h("table", { class: "tabela cartoes" },
     h("thead", {}, h("tr", {}, ["Data", "Usuário", "Ação", "Objeto", "Detalhe", "IP"].map(t => h("th", {}, t)))),
     h("tbody", {}, log.map(a => h("tr", {}, celula("Data", quando(a.at)), celula("Usuário", a.username ?? "—"),
       celula("Ação", h("span", { class: "mono" }, a.action)), celula("Objeto", a.object ?? "—"),
       celula("Detalhe", a.detail ?? "—"), celula("IP", h("span", { class: "mono" }, a.ip ?? "—"))))));
   return shell("Usuários e perfis", "Controle de acesso por perfil (RBAC) com trilha de auditoria", [], [
+    state.redefinir ? painelRedefinir(state.redefinir) : null,
     form,
     h("div", { class: "card" }, h("div", { class: "card-cab" }, h("h3", {}, icone("pessoas"), "Usuários"),
       h("span", { class: "muted" }, usuarios.filter(u => u.active).length + " ativo(s) de " + usuarios.length)),
@@ -994,6 +1098,7 @@ function telaPorRota(nome, arg) {
     case "importar": return ["noc", "gestor"].includes(state.user.role) ? telaImportar() : telaDashboard();
     case "equipamento": return telaEquipamento(arg);
     case "coletores": return ["noc", "gestor"].includes(state.user.role) ? telaColetores() : telaDashboard();
+    case "conta": return telaConta();
     default: return telaDashboard();
   }
 }
@@ -1018,6 +1123,7 @@ async function desenhar(silencioso = false) {
     try {
       const [, nome = "dashboard", arg] = rota.split("/");
       if (nome !== "coletores") { state.tokenNovo = null; state.revogar = null; }   // o token não fica na memória
+      if (nome !== "usuarios") state.redefinir = null;
       const tela = await telaPorRota(nome, arg);
       if (minha === sequencia) {
         raiz.replaceChildren(tela);

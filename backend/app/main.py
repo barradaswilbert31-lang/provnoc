@@ -115,6 +115,22 @@ class EditaUsuario(BaseModel):
     active: bool | None = None
 
 
+class TrocaSenha(BaseModel):
+    senha_atual: str = Field(min_length=1, max_length=128)
+    senha_nova: str = Field(min_length=12, max_length=128)
+
+
+class RedefineSenha(BaseModel):
+    senha_nova: str = Field(min_length=12, max_length=128)
+
+
+def _validar_senha_nova(nova: str, username: str) -> None:
+    if username.lower() in nova.lower():
+        raise HTTPException(422, "A senha não pode conter o nome de usuário")
+    if len(set(nova)) < 4:
+        raise HTTPException(422, "A senha precisa variar mais os caracteres")
+
+
 class Importacao(BaseModel):
     conteudo: str = Field(min_length=1, max_length=262144)
     origem: Literal["csv", "zabbix"] = "csv"   # só para a auditoria
@@ -196,8 +212,7 @@ def login(request: Request, response: Response, form: OAuth2PasswordRequestForm 
                             headers={"WWW-Authenticate": "Bearer"})
     # A interface usa o cookie: HttpOnly (o JavaScript não lê), SameSite=Strict (outro site
     # não o envia) e Secure em HTTPS. O token no corpo continua para a API e os scripts.
-    response.set_cookie(COOKIE_SESSAO, resposta["access_token"], max_age=settings.access_token_minutes * 60,
-                        httponly=True, samesite="strict", secure=request.url.scheme == "https", path="/")
+    _cookie_sessao(request, response, resposta["access_token"])
     return resposta
 
 
@@ -216,6 +231,55 @@ def logout(request: Request, response: Response, user: Usuario = Depends(usuario
 @app.get("/me")
 def me(user: Usuario = Depends(usuario_atual)):
     return {"id": user.id, "username": user.username, "name": user.name, "role": user.role}
+
+
+def _cookie_sessao(request: Request, response: Response, token: str) -> None:
+    response.set_cookie(COOKIE_SESSAO, token, max_age=settings.access_token_minutes * 60,
+                        httponly=True, samesite="strict", secure=request.url.scheme == "https", path="/")
+
+
+@app.post("/me/senha")
+def trocar_senha(body: TrocaSenha, request: Request, response: Response,
+                 user: Usuario = Depends(usuario_atual)):
+    """Troca a própria senha. Exige a senha atual: quem só tem a sessão (um navegador
+    esquecido aberto) não consegue tomar a conta. As outras sessões são encerradas."""
+    ip = ip_de(request)
+    agora = datetime.now(timezone.utc)
+    erro = None
+    with engine.begin() as conn:
+        u = conn.execute(text(
+            "SELECT id, password_hash, failed_attempts, locked_until, session_version "
+            "FROM users WHERE id = :i FOR UPDATE"), {"i": user.id}).one()
+        if u.locked_until and u.locked_until > agora:
+            erro = (429, "Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.")
+        elif not verify_password(body.senha_atual, u.password_hash):
+            # conta como tentativa de login errada: protege a senha de quem roubou só a sessão
+            tentativas = u.failed_attempts + 1
+            if tentativas >= MAX_TENTATIVAS:
+                conn.execute(text("UPDATE users SET failed_attempts = 0, locked_until = :ate WHERE id = :i"),
+                             {"ate": agora + timedelta(minutes=BLOQUEIO_MINUTOS), "i": u.id})
+                audit("conta_bloqueada", user.username, None, "senha atual errada na troca", ip, conn)
+            else:
+                conn.execute(text("UPDATE users SET failed_attempts = :t WHERE id = :i"),
+                             {"t": tentativas, "i": u.id})
+            audit("senha_falha", user.username, None, "senha atual errada", ip, conn)
+            erro = (400, "Senha atual incorreta")
+        elif body.senha_nova == body.senha_atual:
+            erro = (422, "A nova senha precisa ser diferente da atual")
+        else:
+            _validar_senha_nova(body.senha_nova, user.username)
+            versao = u.session_version + 1
+            conn.execute(text(
+                "UPDATE users SET password_hash = :h, session_version = :v, failed_attempts = 0, "
+                "locked_until = NULL WHERE id = :i"),
+                {"h": hash_password(body.senha_nova), "v": versao, "i": u.id})
+            audit("senha_alterada", user.username, None, "outras sessões encerradas", ip, conn)
+    if erro:
+        raise HTTPException(*erro)
+    # esta sessão continua, com um token da versão nova; as outras deixam de valer
+    token = create_token(user.username, versao)
+    _cookie_sessao(request, response, token)
+    return {"ok": True, "access_token": token, "token_type": "bearer"}
 
 
 # ---------- topologia e incidentes ----------
@@ -417,6 +481,7 @@ def listar_usuarios(user: Usuario = Depends(exigir("gestor"))):
 @app.post("/users", status_code=201)
 def criar_usuario(body: NovoUsuario, request: Request,
                   user: Usuario = Depends(exigir("gestor"))):
+    _validar_senha_nova(body.password, body.username)
     try:
         with engine.begin() as conn:
             novo = conn.execute(text(
@@ -451,6 +516,28 @@ def editar_usuario(user_id: int, body: EditaUsuario, request: Request,
         audit("usuario_alterado", user.username, alvo.username,
               f"perfil {alvo.role}->{role}; ativo {alvo.active}->{ativo}", ip_de(request), conn)
     return {"id": user_id, "username": alvo.username, "role": role, "active": ativo}
+
+
+@app.post("/users/{user_id}/senha")
+def redefinir_senha(user_id: int, body: RedefineSenha, request: Request,
+                    user: Usuario = Depends(exigir("gestor"))):
+    """Recuperação de acesso: o gestor define uma senha nova (sem e-mail na plataforma).
+    Desbloqueia a conta e encerra as sessões abertas da pessoa."""
+    if user_id == user.id:
+        raise HTTPException(409, "Para a sua própria senha, use Minha conta (exige a senha atual)")
+    with engine.begin() as conn:
+        alvo = conn.execute(text("SELECT username FROM users WHERE id = :i FOR UPDATE"),
+                            {"i": user_id}).one_or_none()
+        if alvo is None:
+            raise HTTPException(404, "Usuário não encontrado")
+        _validar_senha_nova(body.senha_nova, alvo.username)
+        conn.execute(text(
+            "UPDATE users SET password_hash = :h, session_version = session_version + 1, "
+            "failed_attempts = 0, locked_until = NULL WHERE id = :i"),
+            {"h": hash_password(body.senha_nova), "i": user_id})
+        audit("senha_redefinida", user.username, alvo.username, "sessões encerradas; conta desbloqueada",
+              ip_de(request), conn)
+    return {"id": user_id, "username": alvo.username, "ok": True}
 
 
 @app.get("/audit")

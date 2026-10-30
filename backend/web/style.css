@@ -424,6 +424,18 @@ textarea { line-height: 1.5; }
 .destaque-card > p.muted { margin-top: 14px; max-width: 80ch; }
 .form-acao { padding-top: 25px; }
 
+/* ---------- minha conta ---------- */
+a.me-id { text-decoration: none; color: inherit; border-radius: 10px; padding: 6px; margin: 0 -2px;
+          transition: background .15s; }
+a.me-id:hover, a.me-id.on { background: rgba(255, 255, 255, .07); }
+a.me-id:focus-visible { outline-color: #6cc0ec; }
+.me-chave { margin-left: auto; color: var(--side-mu); width: 16px; height: 16px; }
+a.me-id:hover .me-chave, a.me-id.on .me-chave { color: #6cc0ec; }
+.dica-login { font-size: 12.5px; color: var(--mu); text-align: center; border-top: 1px solid var(--line); padding-top: 14px; }
+.form .notice { margin: 0; }
+.card > h3, .form-cab > h3 { display: flex; align-items: center; gap: 8px; }
+.tabela td > .actions { flex-wrap: nowrap; justify-content: flex-end; }
+
 /* ajustes de composição */
 .card-cab .chips, .main > .chips { margin-top: 0; }
 .me-txt { min-width: 0; }
