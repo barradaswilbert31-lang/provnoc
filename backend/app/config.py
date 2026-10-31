@@ -31,6 +31,18 @@ class Settings(BaseSettings):
     backup_keep: int = 7                  # quantos arquivos guardar (os mais antigos são apagados)
     backup_interval_hours: int = 24
     backup_test_restore: bool = True      # restaura cada backup num banco temporário e confere
+    # notificações (enviadas pelo agendador): Telegram e/ou e-mail; sem nenhum, ficam só no histórico
+    telegram_bot_token: SecretStr | None = None
+    telegram_chat_id: str | None = None
+    telegram_api_url: str = "https://api.telegram.org"
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_user: str | None = None
+    smtp_password: SecretStr | None = None
+    smtp_from: str | None = None
+    smtp_starttls: bool = True            # porta 465 usa TLS direto; as outras, STARTTLS
+    notify_email_to: str | None = None    # um ou mais endereços, separados por vírgula
+    app_url: str | None = None            # endereço da plataforma, para pôr links nos avisos
     zabbix_url: str | None = None         # importação de topologia pelo Zabbix (somente leitura)
     zabbix_token: SecretStr | None = None
     zabbix_group: str | None = None       # vazio: todos os hosts que o token enxerga
@@ -43,6 +55,20 @@ class Settings(BaseSettings):
             return None
         validar_url(v)   # https://, ou http:// só para localhost
         return v
+
+    @field_validator("telegram_api_url")
+    @classmethod
+    def telegram_https(cls, v: str) -> str:
+        validar_url(v)   # o token vai na URL: só HTTPS (http:// só para localhost, nos testes)
+        return v.rstrip("/")
+
+    @property
+    def telegram_configurado(self) -> bool:
+        return bool(self.telegram_bot_token and self.telegram_bot_token.get_secret_value() and self.telegram_chat_id)
+
+    @property
+    def email_configurado(self) -> bool:
+        return bool(self.smtp_host and self.smtp_from and self.notify_email_to)
 
     @property
     def zabbix_configurado(self) -> bool:

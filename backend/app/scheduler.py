@@ -66,6 +66,22 @@ class Agendador:
             log.exception("ciclo falhou")
         self._limpar_se_preciso()
         self._backup_se_preciso()
+        self._avisar()
+
+    def _avisar(self) -> None:
+        """Coletores sem sinal viram aviso, e a fila de avisos é enviada (Telegram, e-mail)."""
+        from . import notificacoes
+        try:
+            with trava(self.engine, "notificacoes") as consegui:
+                if not consegui:
+                    return
+                for linha in notificacoes.verificar_coletores(self.engine):
+                    log.warning("coletor: %s", linha)
+                r = notificacoes.despachar(self.engine)
+            if r["enviadas"] or r["falhas"]:
+                log.info("avisos: %s enviados, %s com falha", r["enviadas"], r["falhas"])
+        except Exception:
+            log.exception("envio de avisos falhou")
 
     def _backup_se_preciso(self) -> None:
         """Um backup a cada `horas`, contadas a partir do arquivo mais recente da pasta: reiniciar

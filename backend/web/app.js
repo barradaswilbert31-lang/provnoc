@@ -104,6 +104,8 @@ const ICONES = {
   relogio: ["M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z", "M12 6v6l4 2"],
   check: ["M20 6 9 17l-5-5"],
   chave: ["M7.5 12a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z", "M10 13l9-9", "M15 8l3 3", "M17.5 5.5l2 2"],
+  sino: ["M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9", "M13.7 21a2 2 0 0 1-3.4 0"],
+  enviar: ["M22 2 11 13", "M22 2l-7 20-4-9-9-4 20-7z"],
 };
 
 function icone(nome, classe = "ic") {
@@ -200,7 +202,7 @@ function shell(titulo, subtitulo, acoes, conteudo, ativo) {
   const admin = [];
   if (["noc", "gestor"].includes(state.user.role)) {
     admin.push(["importar", "Importar topologia", "importar"], ["coletores", "Coleta e coletores", "pulso"],
-               ["backup", "Backup", "banco"]);
+               ["notificacoes", "Notificações", "sino"], ["backup", "Backup", "banco"]);
   }
   if (state.user.role === "gestor") admin.push(["usuarios", "Usuários e perfis", "pessoas"]);
   const link = ([id, nome, ic]) => h("a", { href: "#/" + id, class: "nav" + (id === ativo ? " on" : ""),
@@ -1159,6 +1161,68 @@ async function telaColetores() {
     [state.tokenNovo && gestor ? painelToken(state.tokenNovo) : null, agendador, coletores], "coletores");
 }
 
+// ---------- notificações ----------
+const TIPO_AVISO = { chamado_aberto: ["Chamado aberto", "bad"], chamado_resolvido: ["Chamado resolvido", "ok"],
+                     coletor_sem_sinal: ["Coletor sem sinal", "bad"], coletor_voltou: ["Coletor voltou", "ok"],
+                     backup_falhou: ["Backup falhou", "bad"], teste: ["Teste", "info"] };
+const ESTADO_AVISO = { enviada: ["Enviado", "ok"], pendente: ["Na fila", "warn"], falhou: ["Falhou", "bad"],
+                       sem_canal: ["Sem canal", "mute"] };
+
+async function telaNotificacoes() {
+  const gestor = state.user.role === "gestor";
+  const n = await api("/notificacoes");
+  const algum = n.canais.telegram || n.canais.email;
+  const info = linhas => h("dl", { class: "info" }, linhas.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
+  const sim = ok => chip(ok ? "Configurado" : "Não configurado", ok ? "ok" : "mute");
+  const canais = h("div", { class: "card" },
+    h("div", { class: "card-cab" }, h("h3", {}, icone("sino"), "Canais"),
+      chip(algum ? "Avisos ligados" : "Avisos desligados", algum ? "ok" : "mute")),
+    h("p", { class: "muted" }, "Avisos de chamado aberto e resolvido, coletor sem sinal e de volta, e backup que falhou."),
+    info([
+      ["Telegram", sim(n.canais.telegram)],
+      ["E-mail", sim(n.canais.email)],
+      ["Envio", n.envio_automatico ? "automático, pelo agendador, a cada ciclo"
+        : "o agendador está desligado: os avisos esperam na fila (python -m app.cli avisos envia na hora)"],
+      ["Na fila agora", String(n.pendentes)],
+    ]),
+    gestor ? h("div", { class: "chips secao" },
+      botao("Enviar teste", async () => {
+        try {
+          const r = await api("/notificacoes/teste", { method: "POST" });
+          for (const [canal, res] of Object.entries(r.resultado)) {
+            const nome = canal === "email" ? "E-mail" : "Telegram";
+            toast(res === "ok" ? nome + ": mensagem de teste enviada." : nome + ": " + res, res === "ok" ? "ok" : "bad");
+          }
+        } catch (e) { toast(e.message); }
+        await desenhar(true);
+      }, algum ? "primary" : "", "enviar"),
+      algum ? null : h("span", { class: "muted" }, "Configure um canal no .env primeiro (veja abaixo).")) : null);
+  const linhasTabela = n.recentes.map(a => h("tr", {},
+    celula("Quando", h("span", { title: quando(a.criada_em) }, atras(a.criada_em))),
+    celula("Tipo", chip(...(TIPO_AVISO[a.tipo] || [a.tipo, "mute"]))),
+    celula("Aviso", h("strong", {}, a.titulo)),
+    celula("Envio", chip(...(ESTADO_AVISO[a.estado] || [a.estado, "mute"]))),
+    celula("Detalhe", a.ultimo_erro ? h("span", { class: "bad" }, a.ultimo_erro)
+      : a.canais ? Object.keys(a.canais).map(c => c === "email" ? "e-mail" : c).join(", ") : "—")));
+  const historico = h("div", { class: "card" },
+    h("div", { class: "card-cab" }, h("h3", {}, icone("relogio"), "Avisos recentes"),
+      h("span", { class: "muted" }, "Últimos 30")),
+    n.recentes.length ? h("div", { class: "tabela-caixa" }, h("table", { class: "tabela cartoes" },
+      h("thead", {}, h("tr", {}, ["Quando", "Tipo", "Aviso", "Envio", "Detalhe"].map(t => h("th", {}, t)))),
+      h("tbody", {}, linhasTabela)))
+      : vazio("sino", "Nenhum aviso ainda", "Os avisos aparecem aqui quando um chamado abre ou resolve, um coletor fica sem sinal ou um backup falha."));
+  const como = h("div", { class: "card" }, h("h3", {}, icone("info"), "Como configurar"),
+    h("ol", { class: "passos" },
+      h("li", {}, h("strong", {}, "Telegram: "), "no app, converse com o @BotFather, mande /newbot e copie o token. "
+        + "Ponha o bot no grupo do NOC (ou mande uma mensagem a ele) e descubra o chat id abrindo "
+        + "https://api.telegram.org/bot<token>/getUpdates. No .env: TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID."),
+      h("li", {}, h("strong", {}, "E-mail: "), "no .env, SMTP_HOST, SMTP_PORT (587 com STARTTLS ou 465), SMTP_USER, "
+        + "SMTP_PASSWORD, SMTP_FROM e NOTIFY_EMAIL_TO (um ou mais endereços, separados por vírgula)."),
+      h("li", {}, h("strong", {}, "Links: "), "com APP_URL (por exemplo, https://noc.seuprovedor.net.br), cada aviso traz o link da tela."),
+      h("li", {}, "Reinicie a API e use Enviar teste. O token e a senha ficam só no .env do servidor; nunca aparecem aqui nem no log.")));
+  return shell("Notificações", "Avisos ao NOC por Telegram e e-mail", [], [canais, historico, como], "notificacoes");
+}
+
 // ---------- backup do banco ----------
 function tamanho(bytes) {
   if (bytes < 1024) return bytes + " B";
@@ -1344,6 +1408,7 @@ function telaPorRota(nome, arg) {
     case "equipamento": return telaEquipamento(arg);
     case "coletores": return ["noc", "gestor"].includes(state.user.role) ? telaColetores() : telaDashboard();
     case "backup": return ["noc", "gestor"].includes(state.user.role) ? telaBackup() : telaDashboard();
+    case "notificacoes": return ["noc", "gestor"].includes(state.user.role) ? telaNotificacoes() : telaDashboard();
     case "conta": return telaConta();
     default: return telaDashboard();
   }

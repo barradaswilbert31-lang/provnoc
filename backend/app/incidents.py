@@ -2,6 +2,7 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Engine
 
 from .correlation import correlate, descendants
+from .notificacoes import enfileirar, link
 from .repository import load_rede
 
 ATIVOS = "('open','in_progress','waiting')"
@@ -62,6 +63,12 @@ def sync_incidents(engine: Engine) -> list[str]:
                 _evento(conn, alvo, f"Chamado aberto: prioridade {inc.priority}, "
                                     f"{inc.clients} clientes afetados")
                 _evento(conn, alvo, "Atribuído ao perfil NOC")
+                enfileirar(conn, "chamado_aberto",
+                           f"{codigo(alvo)} aberto: {root} fora do ar ({inc.priority})",
+                           f"Causa raiz: {root}" + (f" (pai {pai} online)" if pai else "") + "\n"
+                           f"Prioridade: {inc.priority}\nClientes afetados: {inc.clients}\n"
+                           + (f"Dependentes suprimidos ({n_sup}): {', '.join(sorted(inc.suppressed))}\n" if n_sup else "")
+                           + "Atribuído ao perfil NOC." + link(f"incidente/{alvo}"))
                 resumo.append(f"{codigo(alvo)} aberto: {root}, {inc.priority}, "
                               f"{inc.clients} clientes")
 
@@ -86,6 +93,10 @@ def sync_incidents(engine: Engine) -> list[str]:
                 {"i": a.id})
             _evento(conn, a.id, f"{root} voltou a responder; incidente resolvido "
                                 "(aguarda confirmação do técnico)")
+            enfileirar(conn, "chamado_resolvido", f"{codigo(a.id)} resolvido: {root} voltou",
+                       f"{root} voltou a responder. O chamado foi para Resolvido e aguarda a confirmação "
+                       f"do técnico para ser fechado ({a.clients} clientes tinham sido afetados)."
+                       + link(f"incidente/{a.id}"))
             resumo.append(f"{codigo(a.id)} resolvido")
     return resumo
 

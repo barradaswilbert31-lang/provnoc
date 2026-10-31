@@ -16,6 +16,16 @@ def sem_snmp_por_padrao(monkeypatch):
     monkeypatch.setattr(settings, "snmp_version", "2c")
 
 
+@pytest.fixture(autouse=True)
+def sem_avisos_sobrando():
+    """Chamados abertos nos testes também enfileiram avisos: apaga os que o teste criou."""
+    with engine.connect() as conn:
+        antes = conn.execute(text("SELECT coalesce(max(id), 0) FROM notificacoes")).scalar()
+    yield
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM notificacoes WHERE id > :a"), {"a": antes})
+
+
 def _apagar() -> None:
     with engine.begin() as conn:
         conn.execute(text("DELETE FROM audit_log WHERE username LIKE :p OR object LIKE :p"),
