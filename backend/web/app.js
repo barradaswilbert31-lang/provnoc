@@ -489,13 +489,18 @@ async function telaTopologia() {
     ], "topologia");
 }
 
+// chamado que voltou a cair logo depois de resolvido; "oscilando" vem da API
+const oscilacaoChip = (n, oscilando) => !n ? null : oscilando ? chip("Oscilando (" + n + " reaberturas)", "warn")
+  : chip(n + " reabertura(s)", "mute");
+
 function tabelaIncidentes(lista) {
   return h("table", { class: "tabela cartoes" },
     h("thead", {}, h("tr", {}, ["Código", "Causa raiz", "Prioridade", "Clientes", "Suprimidos", "Status", "Atribuído a"]
       .map(t => h("th", { class: ["Clientes", "Suprimidos"].includes(t) ? "num" : false }, t)))),
     h("tbody", {}, lista.map(i => h("tr", { class: "clicavel", onclick: () => { location.hash = "#/incidente/" + i.id; } },
       celula("Código", h("a", { href: "#/incidente/" + i.id }, i.code)),
-      celula("Causa raiz", h("strong", {}, i.root)), celula("Prioridade", prioridadeChip(i.priority)),
+      celula("Causa raiz", h("span", { class: "chips" }, h("strong", {}, i.root), oscilacaoChip(i.reaberturas, i.oscilando))),
+      celula("Prioridade", prioridadeChip(i.priority)),
       Object.assign(celula("Clientes", i.clients), { className: "num" }),
       Object.assign(celula("Suprimidos", i.suppressed_count), { className: "num" }),
       celula("Status", statusChip(i.status)), celula("Atribuído a", i.assigned_to)))));
@@ -562,7 +567,10 @@ async function telaIncidente(id) {
       [h("a", { class: "btn", href: "#/incidentes" }, icone("voltar"), "Incidentes")], [
         h("div", { class: "chips" }, statusChip(d.status), prioridadeChip(d.priority),
           chip(d.clients + " clientes afetados", d.clients && ATIVOS.includes(d.status) ? "bad" : "mute"),
-          chip("Atribuído a " + d.assigned_to, "info")),
+          chip("Atribuído a " + d.assigned_to, "info"), oscilacaoChip(d.reaberturas, d.oscilando)),
+        d.oscilando ? h("div", { class: "notice warn" }, icone("alerta"), h("span", {},
+          "Equipamento oscilando: caiu de novo " + d.reaberturas + " vezes logo depois de voltar. O mesmo chamado é "
+          + "reaberto a cada queda, sem novos avisos por Telegram ou e-mail. Confira o enlace, a energia ou a porta.")) : null,
         h("div", { class: "grid cols" },
           h("div", { class: "card" }, h("h3", {}, "Causa raiz"),
             h("dl", { class: "info" },
@@ -1290,6 +1298,7 @@ async function telaColetores() {
 
 // ---------- notificações ----------
 const TIPO_AVISO = { chamado_aberto: ["Chamado aberto", "bad"], chamado_resolvido: ["Chamado resolvido", "ok"],
+                     chamado_reaberto: ["Chamado reaberto", "bad"], equipamento_oscilando: ["Oscilando", "warn"],
                      coletor_sem_sinal: ["Coletor sem sinal", "bad"], coletor_voltou: ["Coletor voltou", "ok"],
                      backup_falhou: ["Backup falhou", "bad"], teste: ["Teste", "info"] };
 const ESTADO_AVISO = { enviada: ["Enviado", "ok"], pendente: ["Na fila", "warn"], falhou: ["Falhou", "bad"],

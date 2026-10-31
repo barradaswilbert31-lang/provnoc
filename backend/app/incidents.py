@@ -7,6 +7,9 @@ from .provedores import principal
 from .repository import load_rede, provedores_do_ciclo
 
 ATIVOS = "('open','in_progress','waiting')"
+# oscilação (flapping): a mesma causa raiz cai de novo pouco depois de resolvida
+REABRIR_MINUTOS = 30   # resolvido há menos que isso (e ainda não fechado pelo técnico): reabre o mesmo chamado
+OSCILANDO_APOS = 3     # nesta reabertura o chamado vira "oscilando" e os avisos de cada ida e volta param
 
 
 def codigo(incident_id: int) -> str:
@@ -40,7 +43,7 @@ def _sincronizar(engine: Engine, provedor: int) -> list[str]:
         ativos = {
             r.root: r
             for r in conn.execute(text(
-                "SELECT i.id, d.name AS root, i.clients, i.suppressed_count "
+                "SELECT i.id, d.name AS root, i.clients, i.suppressed_count, i.reaberturas "
                 "FROM incidents i JOIN devices d ON d.id = i.root_device_id "
                 f"WHERE i.provedor_id = :p AND i.status IN {ATIVOS}"
             ), {"p": provedor}).all()
@@ -58,6 +61,30 @@ def _sincronizar(engine: Engine, provedor: int) -> list[str]:
                     _evento(conn, alvo, f"Impacto atualizado: {inc.clients} clientes, "
                                         f"{n_sup} dependentes suprimidos")
                     resumo.append(f"{codigo(alvo)} atualizado ({inc.clients} clientes)")
+            elif (recente := _resolvido_ha_pouco(conn, provedor, root)) is not None:
+                alvo, vezes = recente.id, recente.reaberturas + 1
+                apos = f"{recente.minutos} min" if recente.minutos else "menos de 1 min"
+                conn.execute(
+                    text("UPDATE incidents SET status='open', resolved_at=NULL, reaberturas=:v, clients=:c, "
+                         "suppressed_count=:s, priority=:pr WHERE id=:i"),
+                    {"v": vezes, "c": inc.clients, "s": n_sup, "pr": inc.priority, "i": alvo})
+                _evento(conn, alvo, f"{root} voltou a cair {apos} depois de resolvido: "
+                                    f"chamado reaberto ({vezes}ª reabertura), prioridade {inc.priority}, "
+                                    f"{inc.clients} clientes afetados")
+                if vezes < OSCILANDO_APOS:
+                    enfileirar(conn, provedor, "chamado_reaberto",
+                               f"{codigo(alvo)} reaberto: {root} voltou a cair ({inc.priority})",
+                               f"{root} caiu de novo {apos} depois de voltar. O mesmo chamado foi "
+                               f"reaberto ({vezes}ª vez).\nClientes afetados: {inc.clients}" + link(f"incidente/{alvo}"))
+                elif vezes == OSCILANDO_APOS:
+                    _evento(conn, alvo, f"Equipamento oscilando: {vezes} reaberturas. Os avisos de cada queda e "
+                                        "volta param; confira o enlace, a energia ou a porta.")
+                    enfileirar(conn, provedor, "equipamento_oscilando",
+                               f"{codigo(alvo)}: {root} oscilando ({vezes} reaberturas)",
+                               f"{root} cai e volta repetidamente ({vezes} reaberturas em pouco tempo). Os avisos de "
+                               "cada ida e volta deste chamado param a partir de agora; ele continua no painel."
+                               + link(f"incidente/{alvo}"))
+                resumo.append(f"{codigo(alvo)} reaberto: {root} voltou a cair ({vezes}ª vez)")
             else:
                 alvo = conn.execute(
                     text("INSERT INTO incidents (provedor_id, root_device_id, priority, clients, suppressed_count) "
@@ -103,6 +130,9 @@ def _sincronizar(engine: Engine, provedor: int) -> list[str]:
                 {"i": a.id})
             _evento(conn, a.id, f"{root} voltou a responder; incidente resolvido "
                                 "(aguarda confirmação do técnico)")
+            if a.reaberturas >= OSCILANDO_APOS:
+                resumo.append(f"{codigo(a.id)} resolvido (oscilando: sem aviso)")
+                continue
             enfileirar(conn, provedor, "chamado_resolvido", f"{codigo(a.id)} resolvido: {root} voltou",
                        f"{root} voltou a responder. O chamado foi para Resolvido e aguarda a confirmação "
                        f"do técnico para ser fechado ({a.clients} clientes tinham sido afetados)."
@@ -111,10 +141,21 @@ def _sincronizar(engine: Engine, provedor: int) -> list[str]:
     return resumo
 
 
+def _resolvido_ha_pouco(conn, provedor: int, root: str):
+    """O chamado desta causa raiz resolvido há menos de REABRIR_MINUTOS e ainda não fechado."""
+    return conn.execute(text(
+        "SELECT i.id, i.reaberturas, greatest(0, floor(extract(epoch FROM now() - i.resolved_at) / 60))::int "
+        "AS minutos FROM incidents i JOIN devices d ON d.id = i.root_device_id "
+        "WHERE i.provedor_id = :p AND d.name = :n AND i.status = 'resolved' "
+        "AND i.resolved_at > now() - make_interval(mins => :m) ORDER BY i.id DESC LIMIT 1"),
+        {"p": provedor, "n": root, "m": REABRIR_MINUTOS}).one_or_none()
+
+
 def listar(engine: Engine, provedor: int | None = None):
     with engine.connect() as conn:
         return conn.execute(text(
-            "SELECT i.id, d.name AS root, i.status, i.priority, i.clients, i.suppressed_count, i.assigned_to "
+            "SELECT i.id, d.name AS root, i.status, i.priority, i.clients, i.suppressed_count, i.assigned_to, "
+            "i.reaberturas "
             "FROM incidents i JOIN devices d ON d.id = i.root_device_id WHERE i.provedor_id = :p ORDER BY i.id"
         ), {"p": provedor or principal(conn)}).all()
 
