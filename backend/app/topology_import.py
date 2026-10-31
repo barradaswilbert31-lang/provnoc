@@ -231,6 +231,15 @@ def analisar(texto: str, existentes: dict) -> tuple[dict, list[dict]]:
             for nome in nomes:
                 marcar(nome, f"IP {ip} repetido em: " + ", ".join(n for n in nomes if n != nome) + ".")
 
+    # sem pai e sem ser a raiz: vira um órfão (aviso; não impede a importação)
+    from .correlation import raiz_e_orfaos
+    raiz, sem_pai = raiz_e_orfaos({n: d.get("parent") for n, d in arvore.items()},
+                                  {n: d.get("type") for n, d in arvore.items()})
+    for nome in set(sem_pai) & set(itens):
+        por_linha[itens[nome]["linha"]]["avisos"].append(
+            f"Sem pai: fica como órfão (a raiz da rede é {raiz}). Uma queda nele abriria chamado como se fosse a raiz; "
+            "informe o pai se ele existir." if raiz else "Sem pai: informe o pai se ele existir.")
+
     # 3) ações
     for nome, it in itens.items():
         rel = por_linha[it["linha"]]

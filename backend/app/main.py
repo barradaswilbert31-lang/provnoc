@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 
 from .auth import COOKIE_SESSAO, Usuario, audit, exigir, ip_de, so_plataforma, usuario_atual
 from .config import settings
-from .correlation import descendants, fail, root_causes
+from .correlation import descendants, fail, orfaos, root_causes
 from .db import engine
 from .incidents import OSCILANDO_APOS, _evento, codigo, historico, listar, metricas, sync_incidents
 from .repository import load_rede, restore_all, save_status
@@ -499,6 +499,7 @@ def _ultimas_medicoes(provedor: int) -> dict[str, dict]:
 def topology(user: Usuario = Depends(usuario_atual)):
     rede = load_rede(engine, user.provedor_id)
     raizes = set(root_causes(rede))
+    sem_pai = set(orfaos(rede))
     falhas = streaks(engine, user.provedor_id)
     ultimas = _ultimas_medicoes(user.provedor_id)
     with engine.connect() as conn:
@@ -511,6 +512,7 @@ def topology(user: Usuario = Depends(usuario_atual)):
         if n.status == "down":
             papel = "causa_raiz" if n.name in raizes else "suprimido"
         resposta.append({"name": n.name, "type": n.type, "parent": n.parent, "reserva": n.reserva,
+                         "orfao": n.name in sem_pai,
                          "status": n.status, "role": papel,
                          "clients": n.clients, "clients_total": total,
                          "fail_streak": falhas.get(n.name, 0), "down_after": DOWN_AFTER,
@@ -608,7 +610,7 @@ def _detalhe(incident_id: int, provedor: int) -> dict:
         "opened_at": inc.opened_at, "resolved_at": inc.resolved_at, "reaberturas": inc.reaberturas,
         "oscilando": inc.reaberturas >= OSCILANDO_APOS, "tipo": inc.tipo,
         "merged_into": codigo(inc.merged_into_id) if inc.merged_into_id else None,
-        "root": {"name": raiz.name, "type": raiz.type, "parent": raiz.parent,
+        "root": {"name": raiz.name, "type": raiz.type, "parent": raiz.parent, "orfao": raiz.name in orfaos(rede),
                  "parent_status": rede[raiz.parent].status if raiz.parent else None},
         "affected": [{"name": x, "clients": rede[x].clients, "status": rede[x].status}
                      for x in ([inc.root] + abaixo)],

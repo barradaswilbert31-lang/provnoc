@@ -376,6 +376,13 @@ async function telaDashboard() {
       semSinal.map(c => c.nome + " (último lote " + atras(c.ultimo_sinal) + ")").join(", ")
       + ". É falha na coleta, e não na rede: os equipamentos medidos por ele podem estar desatualizados. ",
       h("a", { href: "#/coletores" }, "Ver coletores"))) : null;
+  const orfaos = topo.filter(n => n.orfao);
+  const avisoOrfaos = pode && orfaos.length ? h("div", { class: "notice warn", role: "status" }, icone("alerta"),
+    h("span", {}, h("strong", {}, orfaos.length === 1 ? "Equipamento sem pai cadastrado: " : orfaos.length + " equipamentos sem pai cadastrado: "),
+      orfaos.slice(0, 10).map(n => n.name).join(", ") + (orfaos.length > 10 ? "…" : "")
+      + (orfaos.length === 1 ? ". Uma queda nele abre chamado como se ele fosse a raiz da rede"
+        : ". Uma queda neles abre chamado como se fossem a raiz da rede") + ", e o impacto pode estar errado. ",
+      h("a", { href: "#/importar" }, "Corrigir em Importar topologia"))) : null;
   const ativos = incs.filter(i => ATIVOS.includes(i.status));
   const total = topo.length;
   const online = topo.filter(n => n.status === "up").length;
@@ -400,6 +407,7 @@ async function telaDashboard() {
       "a menos no volume a tratar")) : null;
   return shell("Visão geral da rede", total + " equipamentos monitorados", [], [
     avisoColeta,
+    avisoOrfaos,
     h("div", { class: "grid kpis" },
       kpi("Equipamentos online", online + " / " + total, online === total ? "ok" : "warn", "servidor",
         online === total ? "Todos respondendo" : (total - online) + " sem resposta"),
@@ -433,7 +441,8 @@ function noArvore(n, filhos) {
     n.role ? h("em", {}, n.role === "causa_raiz" ? "causa raiz" : "suprimido") : null,
     suspeito ? h("em", {}, "falha " + n.fail_streak + "/" + n.down_after) : null,
     n.manutencao ? h("em", { class: "manut" }, "em manutenção") : null,
-    n.reserva ? h("span", { class: "muted", title: "Pai reserva: o caminho alternativo" }, "reserva: " + n.reserva) : null);
+    n.reserva ? h("span", { class: "muted", title: "Pai reserva: o caminho alternativo" }, "reserva: " + n.reserva) : null,
+    n.orfao ? h("em", { class: "orfao", title: "Sem pai cadastrado, e não é a raiz da rede: confira a topologia" }, "sem pai (órfão)") : null);
   if (!kids.length) return caixa;
   const folhas = kids.every(k => !(filhos[k.name] || []).length);
   return h("div", { class: "branch" }, caixa,
@@ -584,7 +593,8 @@ async function telaIncidente(id) {
               h("dt", {}, "Equipamento"), h("dd", {}, h("a", { href: ligacao(d.root.name) }, d.root.name)),
               h("dt", {}, "Tipo"), h("dd", {}, TIPOS[d.root.type] || d.root.type),
               h("dt", {}, "Pai"), h("dd", {}, d.root.parent
-                ? d.root.parent + " (" + (ESTADO_EQ[d.root.parent_status] || "—") + ")" : "sem pai"))),
+                ? d.root.parent + " (" + (ESTADO_EQ[d.root.parent_status] || "—") + ")"
+                : d.root.orfao ? chip("Sem pai cadastrado (órfão): confira a topologia", "warn") : "sem pai (raiz da rede)"))),
           h("div", { class: "card" }, h("h3", {}, "Impacto"),
             h("dl", { class: "info" },
               h("dt", {}, "Status"), h("dd", {}, statusChip(d.status)),
