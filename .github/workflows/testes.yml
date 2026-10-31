@@ -36,9 +36,9 @@ jobs:
       BACKUP_ENABLED: "false"
       PROVNOC_SNMPD_PRIV: 127.0.0.1:1161
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.14"
           cache: pip
