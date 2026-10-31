@@ -219,6 +219,8 @@ input[type="file"]::file-selector-button { font: inherit; font-weight: 600; bord
 .notice.bad { background: var(--bad-soft); color: var(--bad); border-color: var(--bad-line); }
 .notice.ok { background: var(--ok-soft); color: var(--ok); border-color: var(--ok-line); }
 .notice.warn { background: var(--warn-soft); color: var(--warn); border-color: var(--warn-line); }
+.notice.info { background: var(--info-soft); color: var(--info); border-color: var(--info-soft); }
+.erp { display: flex; flex-direction: column; gap: 8px; padding-top: 14px; margin-top: 4px; border-top: 1px solid var(--line); }
 .notice .ic { margin-top: 1px; }
 .notices { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .toasts { position: fixed; right: max(20px, env(safe-area-inset-right, 0px)); bottom: max(20px, env(safe-area-inset-bottom, 0px));
