@@ -263,3 +263,25 @@ class LldpVizinho(Base):
         ForeignKeyConstraint(["device_id", "provedor_id"], ["devices.id", "devices.provedor_id"],
                              name="fk_lldp_equipamento_mesmo_provedor", ondelete="CASCADE"),
     )
+
+
+class Manutencao(Base):
+    """Janela de manutenção programada: o equipamento e tudo abaixo dele não abrem chamado."""
+    __tablename__ = "manutencoes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    provedor_id: Mapped[int] = _provedor()
+    device_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    inicio: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    fim: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    motivo: Mapped[str] = mapped_column(String(200))
+    criada_por: Mapped[str] = mapped_column(String(30))
+    criada_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    cancelada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancelada_por: Mapped[str | None] = mapped_column(String(30))
+
+    __table_args__ = (
+        CheckConstraint("fim > inicio", name="ck_manutencoes_periodo"),
+        ForeignKeyConstraint(["device_id", "provedor_id"], ["devices.id", "devices.provedor_id"],
+                             name="fk_manutencoes_equipamento_mesmo_provedor", ondelete="CASCADE"),
+    )

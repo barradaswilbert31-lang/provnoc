@@ -2,6 +2,7 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Engine
 
 from .correlation import correlate, descendants
+from . import manutencao
 from .notificacoes import enfileirar, link
 from .provedores import principal
 from .repository import load_rede, provedores_do_ciclo
@@ -49,8 +50,13 @@ def _sincronizar(engine: Engine, provedor: int) -> list[str]:
             ), {"p": provedor}).all()
         }
 
+        em_manutencao = manutencao.cobertos(conn, provedor, rede)
         for root, inc in achados.items():
             n_sup = len(inc.suppressed)
+            if root not in ativos and root in em_manutencao:
+                # manutenção programada: mede e registra, mas não abre chamado nem avisa
+                resumo.append(f"{root} fora do ar em manutenção programada (sem chamado)")
+                continue
             if root in ativos:
                 alvo = ativos[root].id
                 if (ativos[root].clients, ativos[root].suppressed_count) != (inc.clients, n_sup):
