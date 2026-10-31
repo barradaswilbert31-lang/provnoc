@@ -194,14 +194,14 @@ async function sair() {
 }
 
 // telas que se atualizam sozinhas a cada 10 s (ver o setInterval no fim do arquivo)
-const SEM_ATUALIZACAO = ["usuarios", "importar", "conta"];
+const SEM_ATUALIZACAO = ["usuarios", "importar", "conta", "manutencoes"];
 
 // backup e Zabbix do .env são da plataforma inteira: só o provedor que a hospeda vê
 const daPlataforma = () => Boolean(state.user && state.user.provedor && state.user.provedor.plataforma);
 
 function shell(titulo, subtitulo, acoes, conteudo, ativo) {
   const operacao = [["dashboard", "Dashboard", "painel"], ["topologia", "Topologia", "rede"],
-                    ["incidentes", "Incidentes", "alerta"]];
+                    ["incidentes", "Incidentes", "alerta"], ["manutencoes", "Manutenções", "relogio"]];
   const admin = [];
   if (["noc", "gestor"].includes(state.user.role)) {
     admin.push(["importar", "Importar topologia", "importar"], ["coletores", "Coleta e coletores", "pulso"],
@@ -431,7 +431,8 @@ function noArvore(n, filhos) {
     n.if_status != null && n.if_status !== 1
       ? h("em", { class: "warn" }, IF_ROTULO[n.if_status] || "interface " + n.if_status) : null,
     n.role ? h("em", {}, n.role === "causa_raiz" ? "causa raiz" : "suprimido") : null,
-    suspeito ? h("em", {}, "falha " + n.fail_streak + "/" + n.down_after) : null);
+    suspeito ? h("em", {}, "falha " + n.fail_streak + "/" + n.down_after) : null,
+    n.manutencao ? h("em", { class: "manut" }, "em manutenção") : null);
   if (!kids.length) return caixa;
   const folhas = kids.every(k => !(filhos[k.name] || []).length);
   return h("div", { class: "branch" }, caixa,
@@ -1504,6 +1505,75 @@ function faixaInterface(med) {
       title: hora(m.at) + ": " + (m.if_status == null ? "sem leitura" : (IF_TEXTO[m.if_status] || m.if_status)) })));
 }
 
+// ---------- manutenção programada ----------
+const SITUACAO_MANUT = { ativa: ["Em andamento", "info"], agendada: ["Agendada", "warn"],
+                         encerrada: ["Encerrada", "mute"], cancelada: ["Cancelada", "mute"] };
+const DURACOES = [[30, "30 minutos"], [60, "1 hora"], [120, "2 horas"], [240, "4 horas"], [480, "8 horas"],
+                  [720, "12 horas"], [1440, "24 horas"], [2880, "48 horas"], [4320, "72 horas"]];
+const periodo = m => quando(m.inicio) + " até " + quando(m.fim);
+
+async function telaManutencoes() {
+  const pode = ["noc", "gestor"].includes(state.user.role);
+  const [lista, topo] = await Promise.all([api("/manutencoes"), pode ? api("/topology") : Promise.resolve([])]);
+  const form = pode ? h("form", { class: "card form", onsubmit: async ev => {
+      ev.preventDefault();
+      const f = ev.target;
+      const enviar = f.querySelector("[type=submit]");
+      const valor = f.querySelector("#m-inicio").value;
+      const inicio = valor ? new Date(valor) : new Date();
+      const fim = new Date(inicio.getTime() + Number(f.querySelector("#m-duracao").value) * 60000);
+      enviar.disabled = true;
+      enviar.classList.add("ocupado");
+      try {
+        await api("/manutencoes", { method: "POST", json: { equipamento: f.querySelector("#m-equip").value,
+          inicio: valor ? inicio.toISOString() : null, fim: fim.toISOString(), motivo: f.querySelector("#m-motivo").value.trim() } });
+        toast("Janela de manutenção agendada.", "ok");
+        await desenhar();
+      } catch (e) { toast(e.message); }
+      finally { enviar.disabled = false; enviar.classList.remove("ocupado"); }
+    } },
+    h("div", { class: "card-cab form-cab" }, h("h3", {}, icone("relogio"), "Agendar manutenção")),
+    h("label", { for: "m-equip" }, "Equipamento",
+      h("select", { id: "m-equip", required: "" }, topo.filter(n => n.type !== "cto").concat(topo.filter(n => n.type === "cto"))
+        .map(n => h("option", { value: n.name }, n.name + " (" + (TIPOS[n.type] || n.type) + ")"))),
+      h("span", { class: "dica" }, "Vale para ele e para tudo o que está abaixo")),
+    h("label", { for: "m-inicio" }, "Início",
+      h("input", { id: "m-inicio", type: "datetime-local" }), h("span", { class: "dica" }, "Vazio: agora")),
+    h("label", { for: "m-duracao" }, "Duração",
+      h("select", { id: "m-duracao" }, DURACOES.map(([v, t]) => h("option", { value: v, selected: v === 120 ? "" : false }, t)))),
+    h("label", { for: "m-motivo" }, "Motivo",
+      h("input", { id: "m-motivo", required: "", minlength: "3", maxlength: "200", placeholder: "ex.: troca da placa PON" })),
+    h("div", { class: "form-fim" }, h("button", { class: "btn primary", type: "submit" }, icone("mais"), "Agendar")))
+    : null;
+  const acao = m => !pode || !["ativa", "agendada"].includes(m.situacao) ? null
+    : botao(m.situacao === "ativa" ? "Encerrar agora" : "Cancelar", async () => {
+        try {
+          const r = await api("/manutencoes/" + m.id + "/encerrar", { method: "POST" });
+          toast("Janela " + r.acao + ": " + r.equipamento + ".", "ok");
+        } catch (e) { toast(e.message); }
+        await desenhar();
+      }, "ghost", m.situacao === "ativa" ? "check" : "desfazer");
+  const tabela = h("table", { class: "tabela cartoes" },
+    h("thead", {}, h("tr", {}, ["Equipamento", "Período", "Motivo", "Situação", "Por", ""].map(t => h("th", {}, t)))),
+    h("tbody", {}, lista.map(m => h("tr", {},
+      celula("Equipamento", h("a", { href: ligacao(m.equipamento) }, h("strong", {}, m.equipamento))),
+      celula("Período", periodo(m)), celula("Motivo", m.motivo),
+      celula("Situação", chip(...(SITUACAO_MANUT[m.situacao] || [m.situacao, "mute"]))),
+      celula("Por", m.criada_por + (m.cancelada_por ? " · encerrada por " + m.cancelada_por : "")),
+      celula("", acao(m))))));
+  const ativas = lista.filter(m => m.situacao === "ativa").length;
+  return shell("Manutenções", "Durante a janela, o equipamento e tudo abaixo dele não abrem chamado nem mandam aviso", [], [
+    form,
+    h("div", { class: "card" },
+      h("div", { class: "card-cab" }, h("h3", {}, icone("relogio"), "Janelas"),
+        h("div", { class: "chips" }, chip(ativas + " em andamento", ativas ? "info" : "mute"),
+          chip(lista.filter(m => m.situacao === "agendada").length + " agendada(s)", "mute"))),
+      h("p", { class: "muted" }, "A coleta continua: o estado, as medições e os alertas são registrados. Se a falha continuar quando a janela acabar, o chamado abre no ciclo seguinte. Um chamado que já estava aberto segue normalmente."),
+      lista.length ? h("div", { class: "tabela-caixa" }, tabela)
+        : vazio("relogio", "Nenhuma janela de manutenção", pode ? "Agende acima a próxima troca de equipamento ou de fibra." : "O NOC e o gestor agendam as janelas.")),
+  ], "manutencoes");
+}
+
 async function telaEquipamento(arg) {
   let nome = "";
   try { nome = decodeURIComponent(arg || ""); } catch { nome = ""; }
@@ -1546,6 +1616,8 @@ async function telaEquipamento(arg) {
       ? "ifIndex " + d.snmp_if_index + (ult.if_status != null ? ": " + (IF_TEXTO[ult.if_status] || ult.if_status) : "")
       : "não configurada"],
     d.status === "up" && d.fail_streak > 0 ? ["Falhas em confirmação", d.fail_streak + " de " + d.down_after] : null,
+    d.manutencao ? ["Manutenção", h("span", { class: "chips" }, chip("Em manutenção programada", "info"),
+      h("a", { href: "#/manutencoes" }, "ver janelas"))] : null,
   ].filter(Boolean)));
   const filhos = d.children.length
     ? d.children.map(c => h("a", { class: "chip " + (ESTADO_COR[c.status] || "mute"), href: ligacao(c.name) },
@@ -1585,6 +1657,7 @@ async function telaEquipamento(arg) {
 function telaPorRota(nome, arg) {
   switch (nome) {
     case "topologia": return telaTopologia();
+    case "manutencoes": return telaManutencoes();
     case "incidentes": return telaIncidentes();
     case "incidente": return telaIncidente(arg);
     case "usuarios": return state.user.role === "gestor" ? telaUsuarios() : telaDashboard();

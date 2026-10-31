@@ -80,6 +80,16 @@ Os equipamentos contam pelo LLDP quem está ligado em cada porta (LLDP-MIB, lida
 - **CTOs e passivos:** não falam LLDP e mantêm o pai que já têm.
 - **Laboratório:** o agente simulado (`python -m app.snmpsim`) responde à LLDP-MIB com os vizinhos da rede do `seed.py`. Depois de `python -m app.cli lab preparar`, rode `python -m app.cli lldp`.
 
+## Manutenção programada
+
+Na tela **Manutenções**, o NOC ou o gestor agenda uma janela: equipamento, início (vazio é agora), duração e motivo. Durante a janela, **o equipamento e tudo abaixo dele não abrem chamado nem mandam aviso**. A coleta continua e registra o estado, as medições e os alertas. Na topologia e no equipamento aparece "em manutenção".
+
+- **Fim da janela:** se a falha continuar quando a janela acabar, o chamado abre no ciclo seguinte, como qualquer queda.
+- **Chamado já aberto:** um chamado aberto antes da janela segue normalmente.
+- **Encerrar ou cancelar:** "Encerrar agora" termina uma janela em andamento, e "Cancelar" desfaz uma agendada. As duas ações vão para a auditoria.
+- **Limites:** até 72 horas por janela, agendada com até 90 dias de antecedência. O técnico vê a lista, mas não agenda.
+- **API:** `GET /manutencoes`, `POST /manutencoes` e `POST /manutencoes/{id}/encerrar`.
+
 ## Equipamento oscilando
 
 Quando a mesma causa raiz volta a cair até **30 minutos** depois de o chamado ir para "Resolvido" (e antes de o técnico fechá-lo), o **mesmo chamado é reaberto**, em vez de abrir outro. A linha do tempo registra cada reabertura e quanto tempo o equipamento ficou no ar.

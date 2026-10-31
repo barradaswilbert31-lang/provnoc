@@ -19,7 +19,7 @@ from .db import engine
 from .incidents import OSCILANDO_APOS, _evento, codigo, historico, listar, metricas, sync_incidents
 from .repository import load_rede, restore_all, save_status
 from .security import DUMMY_HASH, create_token, criar_desafio, hash_password, ler_desafio, verify_password
-from . import backup, erp, lldp, notificacoes, provedores, totp
+from . import backup, erp, lldp, manutencao, notificacoes, provedores, totp
 import json
 from .cycle import DOWN_AFTER, inject_fault, repair_fault, run_cycle, streaks
 from .topology_import import (DesfazerRecusado, ImportacaoInexistente, ImportacaoInvalida,
@@ -501,6 +501,8 @@ def topology(user: Usuario = Depends(usuario_atual)):
     raizes = set(root_causes(rede))
     falhas = streaks(engine, user.provedor_id)
     ultimas = _ultimas_medicoes(user.provedor_id)
+    with engine.connect() as conn:
+        em_manutencao = manutencao.cobertos(conn, user.provedor_id, rede)
     vazio = {"rtt_ms": None, "uptime_s": None, "if_status": None}
     resposta = []
     for n in sorted(rede.values(), key=lambda x: x.name):
@@ -512,6 +514,7 @@ def topology(user: Usuario = Depends(usuario_atual)):
                          "status": n.status, "role": papel,
                          "clients": n.clients, "clients_total": total,
                          "fail_streak": falhas.get(n.name, 0), "down_after": DOWN_AFTER,
+                         "manutencao": n.name in em_manutencao,
                          **ultimas.get(n.name, vazio)})
     return resposta
 
@@ -554,6 +557,8 @@ def detalhe_equipamento(nome: str, user: Usuario = Depends(usuario_atual)):
             "WHERE device_id = :d ORDER BY at DESC, id DESC LIMIT 1"), {"d": d.id}).one_or_none()
     rede = load_rede(engine, user.provedor_id)
     total = sum(rede[x].clients for x in [nome] + descendants(rede, nome))
+    with engine.connect() as conn:
+        em_manutencao = nome in manutencao.cobertos(conn, user.provedor_id, rede)
     incidente = None
     if inc is not None and _visivel(user, inc.assigned_to):
         incidente = {"id": inc.id, "code": codigo(inc.id), "status": inc.status, "priority": inc.priority}
@@ -562,7 +567,7 @@ def detalhe_equipamento(nome: str, user: Usuario = Depends(usuario_atual)):
         # o endereço de gerência fica restrito ao NOC e ao gestor
         "ip": d.ip if user.role != "tecnico" else None,
         "clients": d.clients, "clients_total": total, "snmp_if_index": d.snmp_if_index,
-        "fail_streak": d.fail_streak, "down_after": DOWN_AFTER, "parent": d.parent,
+        "fail_streak": d.fail_streak, "down_after": DOWN_AFTER, "parent": d.parent, "manutencao": em_manutencao,
         "children": [{"name": f.name, "type": f.type, "status": f.status, "clients": f.clients}
                      for f in filhos],
         "incident": incidente,
@@ -666,6 +671,48 @@ def update_incident(incident_id: int, body: Alteracao, request: Request,
     except IntegrityError:
         raise HTTPException(409, "Já existe incidente ativo para esta causa raiz")
     return _detalhe(incident_id, user.provedor_id)
+
+
+# ---------- manutenção programada ----------
+class NovaManutencao(BaseModel):
+    equipamento: str = Field(min_length=1, max_length=100)
+    inicio: datetime | None = None          # vazio: agora
+    fim: datetime
+    motivo: str = Field(min_length=3, max_length=200)
+
+
+@app.get("/manutencoes")
+def listar_manutencoes(user: Usuario = Depends(usuario_atual)):
+    """Janelas ativas e agendadas primeiro, depois as últimas encerradas ou canceladas."""
+    return manutencao.listar(engine, user.provedor_id)
+
+
+@app.post("/manutencoes", status_code=201)
+def agendar_manutencao(body: NovaManutencao, request: Request, user: Usuario = Depends(exigir("noc", "gestor"))):
+    """Durante a janela, o equipamento e tudo abaixo dele não abrem chamado nem mandam aviso (NOC e gestor)."""
+    try:
+        m = manutencao.criar(engine, user.provedor_id, body.equipamento, body.inicio, body.fim, body.motivo,
+                             user.username)
+    except LookupError:
+        raise HTTPException(404, "Equipamento não encontrado")
+    except manutencao.ManutencaoInvalida as e:
+        raise HTTPException(422, str(e))
+    audit("manutencao_agendada", user.username, body.equipamento,
+          f"{m['inicio']:%d/%m %H:%M} a {m['fim']:%d/%m %H:%M} UTC: {m['motivo']}"[:300], ip_de(request))
+    return m
+
+
+@app.post("/manutencoes/{mid}/encerrar")
+def encerrar_manutencao(mid: int, request: Request, user: Usuario = Depends(exigir("noc", "gestor"))):
+    """Encerra agora a janela que está valendo, ou cancela a que ainda não começou."""
+    try:
+        r = manutencao.encerrar(engine, user.provedor_id, mid, user.username)
+    except manutencao.ManutencaoInvalida as e:
+        raise HTTPException(409, str(e))
+    if r is None:
+        raise HTTPException(404, "Janela de manutenção não encontrada")
+    audit("manutencao_" + r["acao"], user.username, r["equipamento"], f"janela #{mid}", ip_de(request))
+    return r
 
 
 # ---------- usuários e auditoria (gestor) ----------
