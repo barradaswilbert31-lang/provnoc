@@ -102,6 +102,12 @@ def comando_provedores(args) -> None:
             print(f"Provedor '{args.nome}' criado ({args.slug}). Crie o primeiro gestor com:")
             print(f"  python -m app.cli criar-usuario <usuario> --nome \"<nome>\" --perfil gestor --provedor {args.slug}")
             return
+        if args.cmd == "provedor-renomear":
+            p = _provedor(args.slug)
+            provedores.renomear(engine, p.id, args.nome)
+            audit("provedor_renomeado", "cli", p.slug, f"{p.nome} -> {args.nome}", provedor=p.id)
+            print(f"Provedor {p.slug} agora se chama {args.nome.strip()}.")
+            return
         if args.cmd in ("provedor-desativar", "provedor-ativar"):
             p = _provedor(args.slug)
             ativo = args.cmd == "provedor-ativar"
@@ -218,6 +224,9 @@ def main() -> None:
     pc = sub.add_parser("provedor-criar", help="cadastra um provedor (multi-tenant)")
     pc.add_argument("slug", help="identificador: a-z, 0-9 e hífen (ex.: fibra-norte)")
     pc.add_argument("--nome", required=True)
+    pr = sub.add_parser("provedor-renomear", help="troca o nome mostrado de um provedor")
+    pr.add_argument("slug")
+    pr.add_argument("--nome", required=True)
     pd = sub.add_parser("provedor-desativar", help="bloqueia o acesso e a coleta de um provedor")
     pd.add_argument("slug")
     pa = sub.add_parser("provedor-ativar", help="reativa um provedor")

@@ -4,7 +4,7 @@ from sqlalchemy.engine import Engine
 from .correlation import descendants
 from .incidents import sync_incidents, vincular_alertas
 from .provedores import principal
-from .repository import load_rede, provedores_do_ciclo
+from .repository import TODOS, load_rede, provedores_do_ciclo
 
 DOWN_AFTER = 3   # falhas consecutivas para declarar "fora do ar"
 UP_AFTER = 2     # sucessos consecutivos para voltar a "no ar"
@@ -60,18 +60,23 @@ def streaks(engine: Engine, provedor: int | None = None) -> dict[str, int]:
 
 
 def run_cycle(engine: Engine, observacoes: dict[str, bool] | None = None,
-              amostras: dict[str, dict] | None = None, provedor: int | None = None) -> list[str]:
+              amostras: dict[str, dict] | None = None, provedor: int | str | None = None) -> list[str]:
     """Um ciclo de coleta: grava as medições, atualiza o estado, gera alertas e sincroniza incidentes.
 
     observacoes: nome -> True se respondeu. Sem ela, usa a falha simulada (sim_fault).
     amostras: nome -> {rtt_ms, uptime_s, if_status} lidos por SNMP (opcional).
-    provedor: só os equipamentos dele; sem provedor, um ciclo para cada provedor ativo.
-    Os nomes valem dentro do provedor: quem coleta para um provedor passa o provedor.
+    provedor: só os equipamentos dele (sem provedor: o da plataforma); TODOS: um ciclo para
+    cada provedor ativo. Os nomes valem dentro do provedor.
     """
     resumo: list[str] = []
     for p in provedores_do_ciclo(engine, provedor):
         resumo += _ciclo(engine, p, observacoes, amostras or {})
     return resumo
+
+
+def run_cycle_todos(engine: Engine) -> list[str]:
+    """Ciclo simulado de todos os provedores ativos (agendador em modo simulação)."""
+    return run_cycle(engine, provedor=TODOS)
 
 
 def _ciclo(engine: Engine, provedor: int, observacoes: dict[str, bool] | None, amostras: dict[str, dict]) -> list[str]:

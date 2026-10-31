@@ -178,9 +178,9 @@ def banco():
     with engine.begin() as conn:
         for nome, a in foto.items():
             conn.execute(text("UPDATE devices SET type = :t, ip = CAST(:ip AS inet), clients = :c, "
-                              "parent_id = (SELECT id FROM devices WHERE name = :p) WHERE name = :n"),
+                              "parent_id = (SELECT id FROM devices WHERE provedor_id = (SELECT id FROM provedores WHERE plataforma) AND name = :p) WHERE provedor_id = (SELECT id FROM provedores WHERE plataforma) AND name = :n"),
                          {"t": a["type"], "ip": a["ip"], "c": a["clients"], "p": a["parent"], "n": nome})
-        conn.execute(text("DELETE FROM devices WHERE name LIKE 'ZBX-%'"))
+        conn.execute(text("DELETE FROM devices WHERE provedor_id = (SELECT id FROM provedores WHERE plataforma) AND name LIKE 'ZBX-%'"))
         conn.execute(text("DELETE FROM topology_imports WHERE id > :u"), {"u": ultimo})
         conn.execute(text("DELETE FROM audit_log WHERE action IN ('zabbix_falhou') AND at > now() - interval '5 minutes'"))
     restore_all(engine)
@@ -208,7 +208,7 @@ def test_api_previa_do_zabbix_confirmar_e_desfazer(banco, autenticar, com_zabbix
     assert r["hosts"] == 7 and len(r["ignorados"]) == 3
     assert r["previa"]["valido"] and r["previa"]["resumo"] == {"criar": 2, "atualizar": 1, "igual": 1, "erro": 0}
     with engine.connect() as conn:
-        assert conn.execute(text("SELECT count(*) FROM devices WHERE name LIKE 'ZBX-%'")).scalar() == 0  # prévia não grava
+        assert conn.execute(text("SELECT count(*) FROM devices WHERE provedor_id = (SELECT id FROM provedores WHERE plataforma) AND name LIKE 'ZBX-%'")).scalar() == 0  # prévia não grava
     imp = client.post("/topology/import", json={"conteudo": r["conteudo"], "origem": "zabbix"}, headers=noc).json()
     assert imp["criados"] == 2 and imp["atualizados"] == 1
     topo = {t["name"]: t for t in client.get("/topology", headers=noc).json()}

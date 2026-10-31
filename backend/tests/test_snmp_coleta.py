@@ -52,12 +52,12 @@ def medicoes(nome):
     with engine.connect() as conn:
         return conn.execute(text(
             "SELECT m.ok, m.rtt_ms, m.uptime_s, m.if_status FROM measurements m "
-            "JOIN devices d ON d.id = m.device_id WHERE d.name = :n ORDER BY m.id"), {"n": nome}).all()
+            "JOIN devices d ON d.id = m.device_id WHERE d.provedor_id = (SELECT id FROM provedores WHERE plataforma) AND d.name = :n ORDER BY m.id"), {"n": nome}).all()
 
 
 def estado(nome):
     with engine.connect() as conn:
-        return conn.execute(text("SELECT status FROM devices WHERE name = :n"), {"n": nome}).scalar_one()
+        return conn.execute(text("SELECT status FROM devices WHERE provedor_id = (SELECT id FROM provedores WHERE plataforma) AND name = :n"), {"n": nome}).scalar_one()
 
 
 def test_amostras_snmp_sao_gravadas(banco):

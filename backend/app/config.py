@@ -8,8 +8,27 @@ from .agente import validar_url
 from .sondas import comunidade_valida, credencial_snmp
 
 
+def problemas_de_producao(s) -> list[str]:
+    """O que impede a API de subir com AMBIENTE=producao (vazio: pode subir)."""
+    problemas = []
+    if s.enable_simulation:
+        problemas.append("ENABLE_SIMULATION precisa ser false (as rotas de simulação derrubam equipamentos)")
+    if s.scheduler_mode == "simulacao":
+        problemas.append("SCHEDULER_MODE=simulacao não vale em produção: use coleta")
+    if "troque" in s.jwt_secret.lower() or len(set(s.jwt_secret)) < 16:
+        problemas.append("JWT_SECRET parece o valor de exemplo: gere uma chave aleatória "
+                         "(python -c \"import secrets; print(secrets.token_urlsafe(48))\")")
+    if s.app_url and not s.app_url.lower().startswith("https://"):
+        problemas.append("APP_URL precisa começar com https://")
+    if s.telegram_api_url != "https://api.telegram.org" and not s.telegram_api_url.startswith("https://"):
+        problemas.append("TELEGRAM_API_URL precisa ser https:// em produção")
+    return problemas
+
+
 class Settings(BaseSettings):
     database_url: str
+    # "producao" recusa na partida o que só serve em laboratório (ver problemas_de_producao)
+    ambiente: Literal["desenvolvimento", "producao"] = "desenvolvimento"
     jwt_secret: str = Field(min_length=32)
     access_token_minutes: int = 30
     enable_simulation: bool = False
@@ -92,6 +111,14 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def snmp_coerente(self):
         self.credencial_snmp   # recusa na partida um SNMPv3 sem usuário ou com senha curta
+        return self
+
+    @model_validator(mode="after")
+    def producao_segura(self):
+        if self.ambiente == "producao":
+            problemas = problemas_de_producao(self)
+            if problemas:
+                raise ValueError("AMBIENTE=producao: " + "; ".join(problemas))
         return self
 
     @property

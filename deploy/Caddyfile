@@ -1,0 +1,10 @@
+# Proxy reverso com HTTPS automático.
+# Domínio público: certificado do Let's Encrypt, renovado sozinho (portas 80 e 443 abertas).
+# DOMINIO=localhost: certificado de uma autoridade local do Caddy, para testar.
+# HTTP vira HTTPS (redirecionamento 308) sem configuração extra.
+{$DOMINIO} {
+	encode zstd gzip
+	reverse_proxy api:8000
+	header -Server
+	log
+}

@@ -21,9 +21,9 @@ def _evento(conn, incident_id: int, descricao: str, autor: str = "sistema") -> N
     )
 
 
-def sync_incidents(engine: Engine, provedor: int | None = None) -> list[str]:
+def sync_incidents(engine: Engine, provedor: int | str | None = None) -> list[str]:
     """Aplica o resultado do motor à tabela de incidentes. Devolve um resumo.
-    Sem provedor, sincroniza todos os provedores ativos."""
+    Sem provedor, o da plataforma; TODOS, cada provedor ativo."""
     resumo: list[str] = []
     for p in provedores_do_ciclo(engine, provedor):
         resumo += _sincronizar(engine, p)
@@ -127,7 +127,7 @@ def historico(engine: Engine, incident_id: int):
             {"i": incident_id}).all()
 
 
-def vincular_alertas(engine: Engine, provedor: int | None = None) -> None:
+def vincular_alertas(engine: Engine, provedor: int | str | None = None) -> None:
     """Liga cada alerta solto ao incidente ativo da sua causa raiz.
 
     O alerta da própria causa raiz fica 'não suprimido'; os dos dependentes ficam suprimidos.

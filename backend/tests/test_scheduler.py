@@ -41,10 +41,10 @@ def test_configuracao_ruim_e_recusada_na_partida(kwargs, trecho):
 
 
 def test_modos_validos_escolhem_o_ciclo_certo():
-    from app.collector import collect_cycle
-    from app.cycle import run_cycle
-    assert criar_agendador(engine, "coleta", 60, 30).ciclo is collect_cycle
-    assert criar_agendador(engine, "simulacao", 60, 0, simulacao_habilitada=True).ciclo is run_cycle
+    from app.collector import collect_cycle_todos
+    from app.cycle import run_cycle_todos
+    assert criar_agendador(engine, "coleta", 60, 30).ciclo is collect_cycle_todos
+    assert criar_agendador(engine, "simulacao", 60, 0, simulacao_habilitada=True).ciclo is run_cycle_todos
 
 
 # ---------- execução ----------

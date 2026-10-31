@@ -31,6 +31,9 @@ def banco():
 
 
 def contar(tabela, onde=""):
+    """Conta só as linhas do provedor da plataforma (o banco de desenvolvimento pode ter outros)."""
+    da_plataforma = "device_id IN (SELECT id FROM devices WHERE provedor_id = (SELECT id FROM provedores WHERE plataforma))"
+    onde = f"{onde} AND {da_plataforma}" if onde else f"WHERE {da_plataforma}"
     with engine.connect() as conn:
         return conn.execute(text(f"SELECT count(*) FROM {tabela} {onde}")).scalar_one()
 

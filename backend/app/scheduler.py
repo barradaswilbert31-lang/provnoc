@@ -6,8 +6,8 @@ from typing import Callable
 
 from sqlalchemy.engine import Engine
 
-from .collector import collect_cycle
-from .cycle import run_cycle
+from .collector import collect_cycle_todos
+from .cycle import run_cycle_todos
 from .locks import trava
 from .retention import limpar
 
@@ -170,7 +170,8 @@ def criar_agendador(engine: Engine, modo: str, intervalo: int, retencao_dias: in
         raise ValueError(f"SCHEDULER_INTERVAL precisa estar entre {INTERVALO_MIN} e {INTERVALO_MAX} segundos")
     if retencao_dias < 0:
         raise ValueError("RETENTION_DAYS não pode ser negativo (0 desliga a limpeza)")
-    ciclo: Ciclo = collect_cycle if modo == "coleta" else run_cycle
+    # o agendador atende a plataforma inteira: um ciclo para cada provedor ativo
+    ciclo: Ciclo = collect_cycle_todos if modo == "coleta" else run_cycle_todos
     if backup is not None:
         if not 1 <= backup["horas"] <= 24 * 30:
             raise ValueError("BACKUP_INTERVAL_HOURS precisa estar entre 1 e 720")

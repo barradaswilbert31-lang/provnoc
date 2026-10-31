@@ -70,7 +70,7 @@ Uma instalação do ProvNOC atende vários provedores. Todos ficam no mesmo banc
 - **Cadastro (terminal):** `python -m app.cli provedor-criar fibra-norte --nome "Fibra Norte"` e depois `python -m app.cli criar-usuario ana --nome "Ana" --perfil gestor --provedor fibra-norte`. O gestor do provedor cria os outros usuários pela tela. `provedores` lista; `provedor-desativar` bloqueia o login, os coletores e a coleta de um provedor, e `provedor-ativar` reativa.
 - **Nomes:** equipamentos e coletores têm nome único dentro do provedor (dois provedores podem ter uma `OLT-02`). O nome de usuário é único na plataforma, porque o login não pede o provedor.
 - **Coletor remoto:** o token já identifica o provedor; o coletor só recebe e só atualiza os equipamentos do próprio provedor.
-- **Simulação e laboratório:** pela tela, cada provedor simula a própria rede. Pelo terminal (`falha`, `queda`, `lab`, `snmp`), os comandos agem no provedor da plataforma.
+- **Simulação e laboratório:** pela tela, cada provedor simula a própria rede. Pelo terminal (`falha`, `queda`, `ciclo`, `coletar`, `restaurar`, `lab`, `snmp`), os comandos agem no provedor da plataforma; o agendador roda o ciclo de cada provedor ativo.
 - **Limites:** o número do chamado (INC-0001) é único na plataforma, então um provedor vê saltos na numeração. Não há tela para criar provedores, só o terminal.
 
 ## Backup do banco
@@ -81,6 +81,25 @@ Backup lógico em Python puro, sem `pg_dump`: o pg8000 usa o `COPY` do PostgreSQ
 - **Teste de restauração:** com `BACKUP_TEST_RESTORE=true`, cada backup é restaurado num banco temporário, conferido tabela por tabela (SHA-256) e o banco é apagado. O usuário do banco precisa da permissão `CREATEDB`.
 - **Tela Backup** (NOC e gestor): último backup e configuração; o gestor faz um backup na hora.
 - **Terminal:** `python -m app.cli backup`, `backup-verificar ARQUIVO`, `backup-testar ARQUIVO` e `backup-restaurar ARQUIVO --destino URL`. A restauração só aceita um banco **novo e vazio**: cria o esquema da mesma versão pelas migrações e recoloca os dados. Não há restauração pela interface.
+
+## Produção com HTTPS (Docker)
+
+A pasta `deploy/` sobe a plataforma completa em três contêineres: **PostgreSQL**, **API** (com a interface) e **Caddy**, um proxy reverso com HTTPS automático. Só o Caddy publica portas (80 e 443); o banco e a API ficam na rede interna.
+
+1. No servidor (Linux com Docker), aponte o DNS do domínio para ele e libere as portas 80 e 443.
+2. `cp deploy/env.exemplo deploy/.env` e preencha `DOMINIO`, `POSTGRES_PASSWORD` e `JWT_SECRET`. Gere as senhas com `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
+3. `docker compose -f deploy/docker-compose.yml up -d --build`. A API aplica as migrações sozinha, e o Caddy obtém e renova o certificado do Let's Encrypt.
+4. Crie o primeiro gestor e dê o nome do seu provedor:
+   - `docker compose -f deploy/docker-compose.yml exec api python -m app.cli criar-usuario admin --nome "Seu nome" --perfil gestor`
+   - `docker compose -f deploy/docker-compose.yml exec api python -m app.cli provedor-renomear principal --nome "Seu Provedor"`
+
+O que a implantação garante:
+- **`AMBIENTE=producao`:** a API não sobe com `ENABLE_SIMULATION=true`, com `SCHEDULER_MODE=simulacao`, com a chave JWT de exemplo ou com `APP_URL` sem https. A mensagem diz o que corrigir.
+- **Proxy:** atrás do Caddy, a API sabe que a conexão é HTTPS (cookie `Secure` e HSTS) e grava na auditoria o IP real do cliente. Um `X-Forwarded-For` forjado é descartado pelo Caddy.
+- **Contêiner:** a API roda sem root. Os backups vão para o volume `backups` (copie-os para fora do servidor), e os certificados ficam no volume `caddy_dados`.
+- **Coletores remotos:** apontam para `https://DOMINIO`, com certificado público, sem `PROVNOC_CA_FILE`.
+- **Teste local:** com `DOMINIO=localhost` (e `HTTP_PORT`/`HTTPS_PORT`, se 80 e 443 estiverem ocupadas), o Caddy usa uma autoridade própria. O certificado dela fica em `/data/caddy/pki/authorities/local/root.crt`, no contêiner do Caddy.
+- **Separação:** o projeto se chama `provnoc-producao`, separado do `docker-compose.yml` de desenvolvimento.
 
 ## Sessão e HTTPS
 
