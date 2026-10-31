@@ -119,3 +119,34 @@ def correlate(rede: Rede) -> list[Incident]:
         clients = sum(rede[x].clients for x in ramo)
         incidentes.append(Incident(root, ramo, ramo[1:], clients, priority(clients)))
     return incidentes
+
+def raiz_e_orfaos(pais: dict[str, str | None], tipos: dict[str, str]) -> tuple[str | None, list[str]]:
+    """A raiz da rede e os órfãos (sem pai cadastrado, mas que não são a raiz).
+
+    Entre os equipamentos sem pai, a raiz é o que tem mais equipamentos abaixo (o roteador de
+    borda desempata); os outros sem pai são órfãos: provavelmente faltou cadastrar o pai, e uma
+    queda neles abriria chamado como se fossem a raiz. Uma CTO sem pai é sempre órfã (é passiva).
+    """
+    filhos: dict[str, list[str]] = {}
+    for n, p in pais.items():
+        if p is not None:
+            filhos.setdefault(p, []).append(n)
+
+    def tamanho(n: str) -> int:
+        total, fila, vistos = 0, [n], {n}
+        while fila:
+            for f in filhos.get(fila.pop(), []):
+                if f not in vistos:
+                    vistos.add(f)
+                    total += 1
+                    fila.append(f)
+        return total
+
+    sem_pai = [n for n, p in pais.items() if p is None and tipos.get(n) != "cto"]
+    raiz = max(sem_pai, key=lambda n: (tamanho(n), tipos.get(n) == "router", n), default=None)
+    orfaos = sorted(n for n, p in pais.items() if p is None and n != raiz)
+    return raiz, orfaos
+
+
+def orfaos(rede: Rede) -> list[str]:
+    return raiz_e_orfaos({n.name: n.parent for n in rede.values()}, {n.name: n.type for n in rede.values()})[1]

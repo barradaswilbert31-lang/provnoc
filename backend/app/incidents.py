@@ -1,7 +1,7 @@
 from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Engine
 
-from .correlation import correlate, isolados, priority, ramo_afetado, root_causes
+from .correlation import correlate, isolados, orfaos, priority, ramo_afetado, root_causes
 from . import manutencao
 from .notificacoes import enfileirar, link
 from .provedores import principal
@@ -51,6 +51,7 @@ def _sincronizar(engine: Engine, provedor: int) -> list[str]:
         }
 
         em_manutencao = manutencao.cobertos(conn, provedor, rede)
+        sem_pai = set(orfaos(rede))
         for root, inc in achados.items():
             n_sup = len(inc.suppressed)
             if root not in ativos and root in em_manutencao:
@@ -88,12 +89,18 @@ def _sincronizar(engine: Engine, provedor: int) -> list[str]:
                 _evento(conn, alvo, f"Chamado aberto: prioridade {inc.priority}, "
                                     f"{inc.clients} clientes afetados")
                 _evento(conn, alvo, "Atribuído ao perfil NOC")
+                aviso_orfao = ""
+                if root in sem_pai:
+                    aviso_orfao = ("Atenção: equipamento sem pai cadastrado (órfão); o impacto pode estar errado. "
+                                   "Confira a topologia.\n")
+                    _evento(conn, alvo, f"{root} não tem pai cadastrado (órfão): a queda pode ser efeito de outro "
+                                        "equipamento e o impacto pode estar errado. Confira a topologia.")
                 enfileirar(conn, provedor, "chamado_aberto",
                            f"{codigo(alvo)} aberto: {root} fora do ar ({inc.priority})",
                            f"Causa raiz: {root}" + (f" (pai {pai} online)" if pai else "") + "\n"
                            f"Prioridade: {inc.priority}\nClientes afetados: {inc.clients}\n"
                            + (f"Dependentes suprimidos ({n_sup}): {', '.join(sorted(inc.suppressed))}\n" if n_sup else "")
-                           + "Atribuído ao perfil NOC." + link(f"incidente/{alvo}"))
+                           + aviso_orfao + "Atribuído ao perfil NOC." + link(f"incidente/{alvo}"))
                 resumo.append(f"{codigo(alvo)} aberto: {root}, {inc.priority}, "
                               f"{inc.clients} clientes")
 

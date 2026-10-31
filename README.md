@@ -80,6 +80,14 @@ Os equipamentos contam pelo LLDP quem está ligado em cada porta (LLDP-MIB, lida
 - **CTOs e passivos:** não falam LLDP e mantêm o pai que já têm.
 - **Laboratório:** o agente simulado (`python -m app.snmpsim`) responde à LLDP-MIB com os vizinhos da rede do `seed.py`. Depois de `python -m app.cli lab preparar`, rode `python -m app.cli lldp`.
 
+## Equipamento sem pai (órfão)
+
+Entre os equipamentos sem pai cadastrado, a **raiz** da rede é o que tem mais equipamentos abaixo; se houver empate, vale o roteador. Os outros sem pai são **órfãos**: provavelmente faltou cadastrar o pai, e uma queda neles abriria chamado como se fossem a raiz. Uma CTO sem pai é sempre órfã, porque é passiva.
+
+- **Revisão:** o dashboard (NOC e gestor) lista os órfãos com o link para corrigir, e a topologia marca "sem pai (órfão)".
+- **Na importação:** a prévia avisa, antes de gravar, quando uma linha sem pai vai virar órfã. É um aviso, não um erro.
+- **No chamado:** a queda de um órfão abre chamado normalmente, porque não dá para saber o impacto real. A linha do tempo, a mensagem do aviso e a tela do chamado dizem que o equipamento não tem pai e que o impacto pode estar errado.
+
 ## Caminho redundante (pai reserva)
 
 Num anel de fibra ou com dois uplinks, um equipamento tem um **pai reserva**: o segundo caminho até a raiz.
