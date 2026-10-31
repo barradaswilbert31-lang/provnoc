@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 
 from . import snmp
-from .snmp import (GET_REQUEST, GET_RESPONSE, INTEGER, NULO, OCTETS, REPORT, SEQUENCIA, SnmpError,
+from .snmp import (GET_NEXT, GET_REQUEST, GET_RESPONSE, INTEGER, NULO, OCTETS, REPORT, SEQUENCIA, SnmpError,
                    codificar_inteiro, codificar_oid, tlv)
 
 PROTOCOLOS = {"SHA": (hashlib.sha1, 12), "SHA-256": (hashlib.sha256, 24)}   # (hash, bytes da assinatura)
@@ -137,8 +137,8 @@ def montar_pdu(tipo: int, request_id: int, varbinds: bytes) -> bytes:
                + tlv(SEQUENCIA, varbinds))
 
 
-def pdu_get(request_id: int, oids: list[str]) -> bytes:
-    return montar_pdu(GET_REQUEST, request_id,
+def pdu_get(request_id: int, oids: list[str], tipo: int = GET_REQUEST) -> bytes:
+    return montar_pdu(tipo, request_id,
                       b"".join(tlv(SEQUENCIA, codificar_oid(o) + tlv(NULO, b"")) for o in oids))
 
 
@@ -209,7 +209,7 @@ def ler_scoped(d: bytes, a: int, b: int) -> dict:
     contexto, _, _, q = _octetos(d, a, b, 32)
     _, _, _, q = _octetos(d, q, b, 32)              # contextName
     tipo, pa, pb = _tlv(d, q, b)
-    if pb != b or tipo not in (GET_REQUEST, GET_RESPONSE, REPORT):
+    if pb != b or tipo not in (GET_REQUEST, GET_NEXT, GET_RESPONSE, REPORT):
         raise SnmpError("PDU não suportado")
     return {"contexto": contexto, "tipo_pdu": tipo, **snmp.ler_pdu(d[pa:pb])}
 
@@ -334,7 +334,8 @@ def descobrir(ip: str, porta: int, timeout: float, tentativas: int = 1) -> Motor
     return motor
 
 
-def _get_assinado(ip, porta, oids, usuario: UsuarioV3, motor: Motor, chave: bytes, timeout, tentativas):
+def _get_assinado(ip, porta, oids, usuario: UsuarioV3, motor: Motor, chave: bytes, timeout, tentativas,
+                  tipo: int = GET_REQUEST):
     msg_id, req_id = _novo_id(), _novo_id()
     flags, priv, chave_aes = FLAG_AUTH | FLAG_REPORTAVEL, None, None
     if usuario.cifra:
@@ -342,7 +343,7 @@ def _get_assinado(ip, porta, oids, usuario: UsuarioV3, motor: Motor, chave: byte
         flags |= FLAG_PRIV
         priv = (chave_aes, os.urandom(8))           # sal novo a cada mensagem: o IV nunca se repete
     pedido = montar_v3(msg_id, flags, motor.engine_id, motor.boots, motor.tempo_agora(), usuario.nome,
-                       pdu_get(req_id, oids), chave, usuario.protocolo, priv=priv)
+                       pdu_get(req_id, oids, tipo), chave, usuario.protocolo, priv=priv)
     nome = usuario.nome.encode()
 
     def aceitar(dados: bytes):
@@ -390,7 +391,7 @@ def _get_assinado(ip, porta, oids, usuario: UsuarioV3, motor: Motor, chave: byte
 
 
 def get(ip: str, oids: list[str], usuario: UsuarioV3, porta: int = 161,
-        timeout: float = 1.0, tentativas: int = 1) -> tuple[dict, float]:
+        timeout: float = 1.0, tentativas: int = 1, tipo: int = GET_REQUEST) -> tuple[dict, float]:
     """GET autenticado (e cifrado, com senha de privacidade). Devolve ({oid: valor ou None},
     tempo de resposta em ms do GET assinado)."""
     if not isinstance(usuario, UsuarioV3):
@@ -404,7 +405,7 @@ def get(ip: str, oids: list[str], usuario: UsuarioV3, porta: int = 161,
                 _motores[(ip, porta)] = motor
         try:
             return _get_assinado(ip, porta, oids, usuario, motor, chave_local(usuario, motor.engine_id),
-                                 timeout, tentativas)
+                                 timeout, tentativas, tipo)
         except _Redescobrir as e:
             motor = e.motor
             with _trava:

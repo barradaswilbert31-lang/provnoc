@@ -19,7 +19,7 @@ from .db import engine
 from .incidents import _evento, codigo, historico, listar, metricas, sync_incidents
 from .repository import load_rede, restore_all, save_status
 from .security import DUMMY_HASH, create_token, criar_desafio, hash_password, ler_desafio, verify_password
-from . import backup, notificacoes, provedores, totp
+from . import backup, lldp, notificacoes, provedores, totp
 import json
 from .cycle import DOWN_AFTER, inject_fault, repair_fault, run_cycle, streaks
 from .topology_import import (DesfazerRecusado, ImportacaoInexistente, ImportacaoInvalida,
@@ -147,7 +147,7 @@ def _validar_senha_nova(nova: str, username: str) -> None:
 
 class Importacao(BaseModel):
     conteudo: str = Field(min_length=1, max_length=262144)
-    origem: Literal["csv", "zabbix"] = "csv"   # só para a auditoria
+    origem: Literal["csv", "zabbix", "lldp"] = "csv"   # só para a auditoria
 
 
 def _lista(provedor: int) -> list[dict]:
@@ -868,6 +868,34 @@ def previa_do_zabbix(request: Request, user: Usuario = Depends(exigir("noc", "ge
             "previa": previa(engine, conteudo, user.provedor_id)}
 
 
+class PedidoLldp(BaseModel):
+    raiz: str | None = Field(None, max_length=100)
+
+
+@app.get("/topology/import/lldp")
+def lldp_disponivel(user: Usuario = Depends(exigir("noc", "gestor"))):
+    """O que os coletores já leram pelo LLDP neste provedor."""
+    _, resumo = lldp.carregar(engine, user.provedor_id)
+    return resumo
+
+
+@app.post("/topology/import/lldp/preview")
+def previa_do_lldp(body: PedidoLldp, user: Usuario = Depends(exigir("noc", "gestor"))):
+    """Sugere o pai de cada equipamento a partir dos vizinhos LLDP e analisa, sem gravar.
+    A gravação usa /topology/import (origem "lldp")."""
+    leituras, resumo = lldp.carregar(engine, user.provedor_id)
+    if not leituras:
+        raise HTTPException(409, "Nenhuma leitura LLDP ainda: os coletores leem os vizinhos a cada 6 horas "
+                                 "(ou na hora, com python -m app.agente --lldp; na plataforma, python -m app.cli lldp)")
+    with engine.connect() as conn:
+        existentes = carregar_existentes(conn, user.provedor_id)
+    try:
+        sugestao = lldp.sugerir(leituras, existentes, (body.raiz or "").strip() or None)
+    except lldp.SugestaoInvalida as e:
+        raise HTTPException(422, str(e))
+    return {**sugestao, "resumo": resumo, "previa": previa(engine, sugestao["conteudo"], user.provedor_id)}
+
+
 @app.get("/topology/imports")
 def historico_de_importacoes(user: Usuario = Depends(exigir("noc", "gestor"))):
     return listar_importacoes(engine, user.provedor_id)
@@ -1022,6 +1050,12 @@ def revogar_coletor(cid: int, request: Request, user: Usuario = Depends(exigir("
 @app.get("/collectors/config")
 def configuracao_do_coletor(coletor: remoto.Coletor = Depends(coletor_atual)):
     return remoto.configuracao(engine, settings.scheduler_interval, coletor.provedor_id)
+
+
+@app.post("/collectors/lldp")
+def receber_lldp(lote: remoto.LoteLldp, coletor: remoto.Coletor = Depends(coletor_atual)):
+    """Vizinhos LLDP lidos pelo coletor (substituem a leitura anterior de cada equipamento)."""
+    return remoto.receber_lldp(engine, coletor, lote)
 
 
 @app.post("/collectors/ingest")

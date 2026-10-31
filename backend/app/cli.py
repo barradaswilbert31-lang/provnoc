@@ -165,6 +165,37 @@ def comando_coletar(args) -> None:
     imprimir_lista()
 
 
+def comando_lldp(args) -> None:
+    """Lê os vizinhos LLDP dos equipamentos do provedor da plataforma pelo SNMP do .env e guarda."""
+    from . import lldp
+    from .collector import alvos as alvos_do_provedor
+    from .snmp import SnmpError
+    from .topology_import import carregar_existentes
+    if not settings.credencial_snmp:
+        raise SystemExit("A leitura LLDP usa SNMP: defina SNMP_COMMUNITY ou SNMP_VERSION=3 no .env.")
+    leituras, falhas = {}, []
+    for a in alvos_do_provedor(engine):
+        if not a["ip"]:
+            continue
+        try:
+            leituras[a["name"]] = lldp.ler_vizinhos(a["ip"], settings.credencial_snmp, settings.snmp_port,
+                                                    settings.snmp_timeout)
+            print(f"{a['name']}: " + (", ".join(f"{v['porta_local']} -> {v['vizinho']}" for v in leituras[a["name"]])
+                                      or "nenhum vizinho"))
+        except SnmpError as e:
+            falhas.append(f"{a['name']} ({e})")
+    gravados, _ = lldp.gravar(engine, None, leituras, "local")
+    print(f"\n{gravados} equipamento(s) lido(s)" + (f"; sem resposta: {', '.join(falhas)}" if falhas else ""))
+    with engine.connect() as conn:
+        existentes = carregar_existentes(conn)
+    try:
+        s = lldp.sugerir(lldp.carregar(engine, None)[0], existentes, args.raiz)
+    except lldp.SugestaoInvalida as e:
+        raise SystemExit(str(e))
+    print(f"Sugestão a partir de {s['raiz']} (confira e importe pela tela Importar topologia, botão LLDP):")
+    print(s["conteudo"])
+
+
 def comando_snmp(args) -> None:
     if not settings.credencial_snmp:
         raise SystemExit("Defina SNMP_COMMUNITY (v2c) ou SNMP_VERSION=3 com SNMP_USER e "
@@ -205,6 +236,8 @@ def main() -> None:
     co = sub.add_parser("coletar", help="coleta por ICMP e SNMP e avança o ciclo")
     co.add_argument("-n", type=int, default=1, help="quantidade de coletas (1 a 1000)")
     co.add_argument("-i", "--intervalo", type=int, default=30, help="segundos entre coletas")
+    ld = sub.add_parser("lldp", help="lê os vizinhos LLDP por SNMP e mostra a topologia sugerida")
+    ld.add_argument("--raiz", help="equipamento raiz (o roteador de borda), se houver mais de uma candidata")
     sn = sub.add_parser("snmp", help="consulta SNMP de um equipamento (diagnóstico)")
     sn.add_argument("equipamento")
     lb = sub.add_parser("lab", help="laboratório: endereços 127.0.0.x e 192.0.2.x, interfaces simuladas")
@@ -299,6 +332,10 @@ def main() -> None:
 
     if args.cmd == "snmp":
         comando_snmp(args)
+        return
+
+    if args.cmd == "lldp":
+        comando_lldp(args)
         return
 
     if args.cmd in ("falha", "reparar"):

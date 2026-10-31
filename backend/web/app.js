@@ -958,12 +958,32 @@ function tabelaHistorico(lista) {
       celula("", acao(imp))))));
 }
 
+// o que acompanha a sugestão por LLDP: confiança das ligações, caminhos redundantes e vizinhos sem cadastro
+function avisosLldp(r, aviso) {
+  const medias = r.ligacoes.filter(l => l.confianca !== "alta");
+  return [
+    aviso(medias.length ? "warn" : "ok", medias.length ? "alerta" : "ok",
+      r.ligacoes.length + " ligação(ões) LLDP a partir de " + r.raiz + ": " + (r.ligacoes.length - medias.length)
+      + " confirmada(s) pelos dois lados" + (medias.length ? "; " + medias.length + " vista(s) por um lado só (confiança média): "
+      + medias.map(l => l.a + " – " + l.b).join(", ") : "") + "."),
+    r.alternativas.length ? h("div", { class: "notice warn" }, icone("alerta"), h("div", {},
+      h("strong", {}, "Caminho redundante: confira o pai escolhido."),
+      r.alternativas.map(a => h("div", {}, a.equipamento + ": pai " + a.escolhido + " (também ligado a " + a.outros.join(", ") + ")")))) : null,
+    r.desconhecidos.length ? h("div", { class: "notice warn" }, icone("alerta"), h("div", {},
+      h("strong", {}, r.desconhecidos.length + " vizinho(s) sem cadastro (ficam de fora; cadastre por CSV):"),
+      r.desconhecidos.slice(0, 20).map(d => h("div", {}, d.vizinho + " (visto por " + d.visto_por + ", porta " + d.porta_local + ")")))) : null,
+    r.fora_do_alcance.length ? aviso("warn", "alerta", "Sem ligação LLDP até a raiz (não mudam): " + r.fora_do_alcance.join(", ") + ".") : null,
+  ];
+}
+
 async function telaImportar() {
   const p = state.previa;
   let historico = null;
   try { historico = await api("/topology/imports"); } catch (e) { historico = null; }
   let zbx = { configurado: false };
   try { zbx = await api("/topology/import/zabbix"); } catch (e) { /* sem Zabbix: o botão não aparece */ }
+  let lldpInfo = null;
+  try { lldpInfo = await api("/topology/import/lldp"); } catch (e) { lldpInfo = null; }
   const area = h("textarea", { class: "csv", rows: "9", spellcheck: "false",
     "aria-label": "Conteúdo do CSV", placeholder: "Cole o CSV aqui ou escolha um arquivo",
     oninput: ev => {
@@ -992,6 +1012,22 @@ async function telaImportar() {
     } catch (e) { toast(e.message); }
     await desenhar();
   }, "", "banco") : null;
+  const raizLldp = h("input", { id: "lldp-raiz", class: "campo-curto", maxlength: "100", autocomplete: "off",
+    spellcheck: "false", placeholder: "raiz (opcional)", value: state.lldpRaiz || "",
+    "aria-label": "Equipamento raiz para a sugestão por LLDP",
+    oninput: ev => { state.lldpRaiz = ev.target.value; } });
+  const sugerirLldp = lldpInfo && lldpInfo.equipamentos ? botao("Sugerir pelo LLDP", async () => {
+    try {
+      const r = await api("/topology/import/lldp/preview", { method: "POST", json: { raiz: (state.lldpRaiz || "").trim() || null } });
+      state.csv = r.conteudo;
+      state.previa = r.previa;
+      state.origem = "lldp";
+      state.ignorados = null;
+      state.lldp = r;
+      toast("Sugestão a partir de " + r.raiz + ": " + r.ligacoes.length + " ligação(ões) LLDP.", "ok");
+    } catch (e) { toast(e.message); }
+    await desenhar();
+  }, "", "rede") : null;
   const confirmar = h("button", { id: "confirmar", class: "btn primary", type: "button",
     disabled: p && p.valido ? false : "",
     onclick: async () => {
@@ -1004,6 +1040,7 @@ async function telaImportar() {
         state.previa = null;
         state.origem = "csv";
         state.ignorados = null;
+        state.lldp = null;
         location.hash = "#/topologia";
       } catch (e) { toast(e.message); state.previa = null; desenhar(); }
     } }, icone("check"), "Confirmar importação");
@@ -1022,15 +1059,20 @@ async function telaImportar() {
       state.origem === "zabbix" && state.ignorados && state.ignorados.length
         ? h("div", { class: "notice warn" }, icone("alerta"), h("div", {},
             h("strong", {}, state.ignorados.length + " host(s) do Zabbix ficaram de fora:"),
-            state.ignorados.map(i => h("div", {}, i.host + ": " + i.motivo)))) : null),
+            state.ignorados.map(i => h("div", {}, i.host + ": " + i.motivo)))) : null,
+      state.origem === "lldp" && state.lldp ? avisosLldp(state.lldp, aviso) : null),
     p.linhas.length ? h("div", { class: "tabela-caixa" }, tabelaPrevia(p)) : null) : null;
   return shell("Importar topologia", "Cadastre equipamentos por CSV, com análise antes de gravar", [], [
     h("div", { class: "card" }, passo("1", "Arquivo"),
       h("p", { class: "muted" }, "Colunas: nome, tipo, pai (obrigatórias); ip e clientes (opcionais). Separador vírgula ou ponto e vírgula. Tipos: router, pop, olt, cto, switch, radio. Clientes só em equipamentos sem filhos. Equipamentos que não estão no arquivo não são alterados."),
       zbx.configurado ? h("p", { class: "muted" }, "Do Zabbix: hosts com as tags provnoc:tipo e provnoc:pai (e provnoc:clientes, nas folhas). O IP vem da interface principal do host.") : null,
+      h("p", { class: "muted" }, lldpInfo && lldpInfo.equipamentos
+        ? "Do LLDP: " + lldpInfo.equipamentos + " equipamento(s) lido(s) pelos coletores, " + atras(lldpInfo.coletado_em)
+          + ". A sugestão define o pai de cada equipamento pelo vizinho mais perto da raiz; CTOs não mudam."
+        : "LLDP: nenhuma leitura ainda. Os coletores leem os vizinhos a cada 6 horas (ou na hora, com python -m app.agente --lldp)."),
       h("div", { class: "actions secao" }, arquivo,
         botao("Usar exemplo", () => { state.csv = EXEMPLO; state.previa = null; state.origem = "csv"; state.ignorados = null; desenhar(); }, "ghost", "arquivo"),
-        buscarZabbix),
+        buscarZabbix, sugerirLldp ? raizLldp : null, sugerirLldp),
       area,
       h("div", { class: "actions" }, analisar, confirmar)),
     analise,

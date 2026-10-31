@@ -9,6 +9,7 @@ da plataforma; a configuração vem de variáveis de ambiente (ou de um arquivo 
     SNMP_COMMUNITY, SNMP_PORT, SNMP_TIMEOUT   opcionais: SNMP desligado sem comunidade
     SNMP_VERSION=3, SNMP_USER, SNMP_AUTH_PROTOCOL, SNMP_AUTH_PASSWORD   SNMPv3 (authNoPriv)
     SNMP_PRIV_PASSWORD (e SNMP_PRIV_PROTOCOL=AES)  SNMPv3 cifrado (authPriv); exige cryptography
+    PROVNOC_LLDP_HORAS       de quanto em quanto tempo ler os vizinhos LLDP (padrão 6; 0 desliga)
 
 Uso: python -m app.agente [--env agente.env] [-n 3]
 """
@@ -26,6 +27,7 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import urlsplit
 
+from .lldp import ler_vizinhos
 from .sondas import Pinger, amostra_snmp, credencial_snmp, ping, sondar
 
 LOCAIS = {"localhost", "127.0.0.1", "::1"}
@@ -95,11 +97,29 @@ def montar_lote(alvos: list[dict], resultados: list[tuple[bool, dict | None]]) -
     return {"sent_at": datetime.now(timezone.utc).isoformat(), "items": itens}
 
 
+def enviar_lldp(cliente, alvos: list[dict], leitor: Callable[[str], list], saida=print) -> dict:
+    """Lê os vizinhos LLDP de cada equipamento com IP e envia à plataforma. Quem não responde
+    ao SNMP fica de fora (a leitura anterior dele continua valendo)."""
+    equipamentos, falhas = [], 0
+    for a in alvos:
+        try:
+            equipamentos.append({"device": a["name"], "vizinhos": leitor(a["ip"])})
+        except Exception:                           # sem SNMP ou sem LLDP-MIB neste equipamento
+            falhas += 1
+    resp = cliente.post("/collectors/lldp", {"sent_at": datetime.now(timezone.utc).isoformat(),
+                                             "equipamentos": equipamentos})
+    saida(f"LLDP enviado: {len(equipamentos)} equipamento(s) lido(s), {falhas} sem resposta")
+    return resp
+
+
 def rodar(cliente, pinger: Pinger = ping, getter: Callable | None = None, n: int | None = None,
-          parar: threading.Event | None = None, saida=print) -> int:
-    """Laço do agente. Devolve 0 ao terminar os n ciclos, 2 se o token foi recusado."""
+          parar: threading.Event | None = None, saida=print, leitor_lldp: Callable | None = None,
+          lldp_horas: float = 6.0) -> int:
+    """Laço do agente. Devolve 0 ao terminar os n ciclos, 2 se o token foi recusado.
+    Com leitor_lldp, também lê os vizinhos LLDP no primeiro ciclo e a cada lldp_horas."""
     parar = parar or threading.Event()
     feitos = 0
+    ultimo_lldp: float | None = None
     while not parar.is_set() and (n is None or feitos < n):
         inicio = time.monotonic()
         intervalo = 60
@@ -115,6 +135,10 @@ def rodar(cliente, pinger: Pinger = ping, getter: Callable | None = None, n: int
                 saida(f"  • {linha}")
             if resp.get("ignorados"):
                 saida(f"  ignorados pela plataforma: {', '.join(resp['ignorados'])}")
+            if leitor_lldp and lldp_horas > 0 and (ultimo_lldp is None
+                                                   or time.monotonic() - ultimo_lldp >= lldp_horas * 3600):
+                enviar_lldp(cliente, alvos, leitor_lldp, saida)
+                ultimo_lldp = time.monotonic()
         except NaoAutorizado as e:
             saida(f"parando: {e}")
             return 2
@@ -139,6 +163,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m app.agente", description=__doc__.split("\n")[0])
     ap.add_argument("--env", help="arquivo com as variáveis do agente")
     ap.add_argument("-n", type=int, help="quantidade de ciclos (sem -n, roda até Ctrl+C)")
+    ap.add_argument("--lldp", action="store_true", help="só lê os vizinhos LLDP agora, envia e termina")
     args = ap.parse_args(argv)
     for fluxo in (sys.stdout, sys.stderr):
         # rodando como serviço, a saída vai para arquivo na codificação do Windows; um "•" não
@@ -156,6 +181,7 @@ def main(argv: list[str] | None = None) -> int:
                                      os.environ.get("SNMP_PRIV_PROTOCOL"))
         porta = int(os.environ.get("SNMP_PORT", "161"))
         timeout = float(os.environ.get("SNMP_TIMEOUT", "1.0"))
+        lldp_horas = float(os.environ.get("PROVNOC_LLDP_HORAS", "6") or 0)
     except (ValueError, OSError, ssl.SSLError) as e:
         print(f"configuração inválida: {e}", file=sys.stderr)
         return 1
@@ -163,9 +189,24 @@ def main(argv: list[str] | None = None) -> int:
     modo = "desligado" if not credencial else ("v2c" if isinstance(credencial, str) else
                                                "v3 com autenticação e criptografia AES" if credencial.cifra
                                                else "v3 com autenticação")
-    print(f"agente ligado: {cliente.url} (SNMP {modo})")
+    leitor = (lambda ip: ler_vizinhos(ip, credencial, porta, timeout)) if credencial else None
+    if args.lldp:
+        if not leitor:
+            print("A leitura LLDP usa SNMP: configure SNMP_COMMUNITY ou SNMP_VERSION=3.", file=sys.stderr)
+            return 1
+        try:
+            alvos = [a for a in cliente.get("/collectors/config").get("alvos", []) if a.get("ip")]
+            resp = enviar_lldp(cliente, alvos, leitor)
+        except (NaoAutorizado, ErroDeRede) as e:
+            print(f"falhou: {e}", file=sys.stderr)
+            return 2
+        if resp.get("ignorados"):
+            print(f"  ignorados pela plataforma: {', '.join(resp['ignorados'])}")
+        return 0
+    print(f"agente ligado: {cliente.url} (SNMP {modo}; LLDP " +
+          (f"a cada {lldp_horas:g} h)" if leitor and lldp_horas > 0 else "desligado)"))
     try:
-        return rodar(cliente, getter=getter, n=args.n)
+        return rodar(cliente, getter=getter, n=args.n, leitor_lldp=leitor, lldp_horas=lldp_horas)
     except KeyboardInterrupt:
         print("\nagente parado.")
         return 0

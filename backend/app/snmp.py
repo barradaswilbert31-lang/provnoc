@@ -1,4 +1,4 @@
-"""Cliente SNMP mínimo (somente GET), em Python puro: v2c aqui e v3 em app.snmpv3.
+"""Cliente SNMP mínimo (GET e GETNEXT, com walk), em Python puro: v2c aqui e v3 em app.snmpv3.
 
 Escrito sem dependências porque o Windows de desenvolvimento bloqueia bibliotecas com
 extensões binárias. Tudo o que chega da rede é tratado como não confiável: o decodificador
@@ -14,7 +14,8 @@ INTEGER, OCTETS, NULO, OID = 0x02, 0x04, 0x05, 0x06
 SEQUENCIA = 0x30
 IPADDR, COUNTER32, GAUGE32, TIMETICKS, OPACO, COUNTER64 = 0x40, 0x41, 0x42, 0x43, 0x44, 0x46
 SEM_OBJETO, SEM_INSTANCIA, FIM_DA_MIB = 0x80, 0x81, 0x82
-GET_REQUEST, GET_RESPONSE, REPORT = 0xA0, 0xA2, 0xA8
+GET_REQUEST, GET_NEXT, GET_RESPONSE, REPORT = 0xA0, 0xA1, 0xA2, 0xA8
+MAX_WALK = 2000          # linhas no máximo por walk (uma tabela LLDP tem algumas dezenas)
 VERSAO_V2C, VERSAO_V3 = 1, 3
 MAX_PROFUNDIDADE = 6
 
@@ -71,9 +72,9 @@ def codificar_oid(oid: str) -> bytes:
     return tlv(OID, bytes(corpo))
 
 
-def montar_get(request_id: int, comunidade: str, oids: list[str]) -> bytes:
+def montar_get(request_id: int, comunidade: str, oids: list[str], tipo: int = GET_REQUEST) -> bytes:
     varbinds = b"".join(tlv(SEQUENCIA, codificar_oid(o) + tlv(NULO, b"")) for o in oids)
-    pdu = tlv(GET_REQUEST, codificar_inteiro(request_id) + codificar_inteiro(0)
+    pdu = tlv(tipo, codificar_inteiro(request_id) + codificar_inteiro(0)
               + codificar_inteiro(0) + tlv(SEQUENCIA, varbinds))
     return tlv(SEQUENCIA, codificar_inteiro(VERSAO_V2C) + tlv(OCTETS, comunidade.encode()) + pdu)
 
@@ -190,7 +191,7 @@ def decodificar_mensagem(dados: bytes) -> dict:
         raise SnmpError("comunidade ausente")
     comunidade = b.decode("utf-8", errors="replace")
     tipo, pdu, pos = ler_tlv(corpo, pos)
-    if tipo not in (GET_REQUEST, GET_RESPONSE) or pos != len(corpo):
+    if tipo not in (GET_REQUEST, GET_NEXT, GET_RESPONSE) or pos != len(corpo):
         raise SnmpError("PDU não suportado")
     pdu_lido = ler_pdu(pdu)
     return {"versao": versao, "comunidade": comunidade, "tipo_pdu": tipo, **pdu_lido}
@@ -229,19 +230,22 @@ def trocar(ip: str, porta: int, pedido: bytes, timeout: float, aceitar: Callable
 
 
 def get(ip: str, oids: list[str], credencial, porta: int = 161,
-        timeout: float = 1.0, tentativas: int = 1) -> tuple[dict, float]:
-    """GET de vários OIDs. Devolve ({oid: valor ou None}, tempo de resposta em ms).
+        timeout: float = 1.0, tentativas: int = 1, tipo: int = GET_REQUEST) -> tuple[dict, float]:
+    """GET (ou GETNEXT) de vários OIDs. Devolve ({oid: valor ou None}, tempo de resposta em ms).
 
     credencial: a comunidade (texto, SNMPv2c) ou um app.snmpv3.UsuarioV3 (SNMPv3).
     Só aceita resposta que venha do próprio endereço consultado e que repita o request-id.
+    No GETNEXT, as chaves são os OIDs seguintes, que o agente devolve.
     """
     if not oids or len(oids) > 20:
         raise SnmpError("peça de 1 a 20 OIDs")
+    if tipo not in (GET_REQUEST, GET_NEXT):
+        raise SnmpError("tipo de pedido não suportado")
     if not isinstance(credencial, str):
         from . import snmpv3
-        return snmpv3.get(ip, oids, credencial, porta, timeout, tentativas)
+        return snmpv3.get(ip, oids, credencial, porta, timeout, tentativas, tipo)
     request_id = int.from_bytes(os.urandom(4), "big") & 0x7FFFFFFF
-    pedido = montar_get(request_id, credencial, oids)
+    pedido = montar_get(request_id, credencial, oids, tipo)
 
     def aceitar(dados: bytes):
         try:
@@ -255,3 +259,35 @@ def get(ip: str, oids: list[str], credencial, porta: int = 161,
         return dict(msg["varbinds"])
 
     return trocar(ip, porta, pedido, timeout, aceitar, tentativas)
+
+
+def _arcos(oid: str) -> tuple[int, ...]:
+    return tuple(int(x) for x in oid.strip(".").split("."))
+
+
+def dentro(oid: str, base: str) -> bool:
+    """oid fica abaixo de base (comparando arcos, e não texto: 1.3.6.10 não está em 1.3.6.1)."""
+    a, b = _arcos(oid), _arcos(base)
+    return len(a) > len(b) and a[:len(b)] == b
+
+
+def walk(ip: str, base: str, credencial, porta: int = 161, timeout: float = 1.0,
+         tentativas: int = 1, limite: int = MAX_WALK) -> list[tuple[str, object]]:
+    """Percorre a subárvore base com GETNEXT. Devolve [(oid, valor)] em ordem.
+
+    Para quando sai da subárvore, no fim da MIB, se o agente não avançar (OID igual ou menor:
+    agente com defeito, evita laço infinito) ou ao atingir o limite de linhas.
+    """
+    codificar_oid(base)                       # valida o OID antes de ir à rede
+    linhas: list[tuple[str, object]] = []
+    atual = base
+    while len(linhas) < limite:
+        valores, _ = get(ip, [atual], credencial, porta, timeout, tentativas, GET_NEXT)
+        if len(valores) != 1:
+            raise SnmpError("resposta do GETNEXT com número errado de variáveis")
+        (proximo, valor), = valores.items()
+        if not dentro(proximo, base) or _arcos(proximo) <= _arcos(atual):
+            break
+        linhas.append((proximo, valor))
+        atual = proximo
+    return linhas
