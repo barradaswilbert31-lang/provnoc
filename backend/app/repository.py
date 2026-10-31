@@ -40,8 +40,10 @@ def restore_all(engine: Engine, provedor: int | None = None) -> None:
         provedor = provedor or principal(conn)
         conn.execute(text(f"UPDATE devices SET status = 'up', status_since = now() "
                           f"WHERE status <> 'up' AND {filtro}"), {"p": provedor})
-        conn.execute(text("UPDATE devices SET fail_streak = 0, ok_streak = 0, sim_fault = false "
-                          f"WHERE (fail_streak <> 0 OR ok_streak <> 0 OR sim_fault) AND {filtro}"),
+        conn.execute(text("UPDATE devices SET fail_streak = 0, ok_streak = 0, sim_fault = false, "
+                          "if_caida = false, if_fail_streak = 0, if_ok_streak = 0 "
+                          f"WHERE (fail_streak <> 0 OR ok_streak <> 0 OR sim_fault OR if_caida OR if_fail_streak <> 0 "
+                          f"OR if_ok_streak <> 0) AND {filtro}"),
                      {"p": provedor})
         conn.execute(text(f"DELETE FROM alerts WHERE {dos_equipamentos}"), {"p": provedor})
         conn.execute(text(f"DELETE FROM measurements WHERE {dos_equipamentos}"), {"p": provedor})

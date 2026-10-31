@@ -500,7 +500,8 @@ function tabelaIncidentes(lista) {
       .map(t => h("th", { class: ["Clientes", "Suprimidos"].includes(t) ? "num" : false }, t)))),
     h("tbody", {}, lista.map(i => h("tr", { class: "clicavel", onclick: () => { location.hash = "#/incidente/" + i.id; } },
       celula("Código", h("a", { href: "#/incidente/" + i.id }, i.code)),
-      celula("Causa raiz", h("span", { class: "chips" }, h("strong", {}, i.root), oscilacaoChip(i.reaberturas, i.oscilando))),
+      celula("Causa raiz", h("span", { class: "chips" }, h("strong", {}, i.root),
+        i.tipo === "interface" ? chip("Interface caída", "warn") : null, oscilacaoChip(i.reaberturas, i.oscilando))),
       celula("Prioridade", prioridadeChip(i.priority)),
       Object.assign(celula("Clientes", i.clients), { className: "num" }),
       Object.assign(celula("Suprimidos", i.suppressed_count), { className: "num" }),
@@ -568,7 +569,11 @@ async function telaIncidente(id) {
       [h("a", { class: "btn", href: "#/incidentes" }, icone("voltar"), "Incidentes")], [
         h("div", { class: "chips" }, statusChip(d.status), prioridadeChip(d.priority),
           chip(d.clients + " clientes afetados", d.clients && ATIVOS.includes(d.status) ? "bad" : "mute"),
-          chip("Atribuído a " + d.assigned_to, "info"), oscilacaoChip(d.reaberturas, d.oscilando)),
+          chip("Atribuído a " + d.assigned_to, "info"), oscilacaoChip(d.reaberturas, d.oscilando),
+          d.tipo === "interface" ? chip("Interface caída, equipamento no ar", "warn") : null),
+        d.tipo === "interface" && ATIVOS.includes(d.status) ? h("div", { class: "notice warn" }, icone("alerta"), h("span", {},
+          d.root.name + " responde ao ICMP ou ao SNMP, mas a interface monitorada está fora do ar. Os clientes atrás dela "
+          + "estão sem serviço; confira a porta, o módulo óptico ou o enlace.")) : null,
         d.oscilando ? h("div", { class: "notice warn" }, icone("alerta"), h("span", {},
           "Equipamento oscilando: caiu de novo " + d.reaberturas + " vezes logo depois de voltar. O mesmo chamado é "
           + "reaberto a cada queda, sem novos avisos por Telegram ou e-mail. Confira o enlace, a energia ou a porta.")) : null,
