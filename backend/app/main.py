@@ -16,7 +16,7 @@ from .auth import COOKIE_SESSAO, Usuario, audit, exigir, ip_de, so_plataforma, u
 from .config import settings
 from .correlation import descendants, fail, root_causes
 from .db import engine
-from .incidents import _evento, codigo, historico, listar, metricas, sync_incidents
+from .incidents import OSCILANDO_APOS, _evento, codigo, historico, listar, metricas, sync_incidents
 from .repository import load_rede, restore_all, save_status
 from .security import DUMMY_HASH, create_token, criar_desafio, hash_password, ler_desafio, verify_password
 from . import backup, erp, lldp, notificacoes, provedores, totp
@@ -154,7 +154,8 @@ def _lista(provedor: int) -> list[dict]:
     return [
         {"id": r.id, "code": codigo(r.id), "root": r.root, "status": r.status,
          "priority": r.priority, "clients": r.clients,
-         "suppressed_count": r.suppressed_count, "assigned_to": r.assigned_to}
+         "suppressed_count": r.suppressed_count, "assigned_to": r.assigned_to, "reaberturas": r.reaberturas,
+         "oscilando": r.reaberturas >= OSCILANDO_APOS}
         for r in listar(engine, provedor)
     ]
 
@@ -586,7 +587,7 @@ def _detalhe(incident_id: int, provedor: int) -> dict:
     with engine.connect() as conn:
         inc = conn.execute(text(
             "SELECT i.id, i.status, i.priority, i.clients, i.assigned_to, i.opened_at, "
-            "i.resolved_at, i.merged_into_id, d.name AS root "
+            "i.resolved_at, i.merged_into_id, i.reaberturas, d.name AS root "
             "FROM incidents i JOIN devices d ON d.id = i.root_device_id WHERE i.id = :i AND i.provedor_id = :p"),
             {"i": incident_id, "p": provedor}).one_or_none()
     if inc is None:
@@ -597,7 +598,8 @@ def _detalhe(incident_id: int, provedor: int) -> dict:
     return {
         "id": inc.id, "code": codigo(inc.id), "status": inc.status,
         "priority": inc.priority, "clients": inc.clients, "assigned_to": inc.assigned_to,
-        "opened_at": inc.opened_at, "resolved_at": inc.resolved_at,
+        "opened_at": inc.opened_at, "resolved_at": inc.resolved_at, "reaberturas": inc.reaberturas,
+        "oscilando": inc.reaberturas >= OSCILANDO_APOS,
         "merged_into": codigo(inc.merged_into_id) if inc.merged_into_id else None,
         "root": {"name": raiz.name, "type": raiz.type, "parent": raiz.parent,
                  "parent_status": rede[raiz.parent].status if raiz.parent else None},

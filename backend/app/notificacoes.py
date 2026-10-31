@@ -25,7 +25,8 @@ from .provedores import Provedor, obter, principal
 
 MAX_TENTATIVAS = 5
 LOTE = 20
-TIPOS = {"chamado_aberto", "chamado_resolvido", "coletor_sem_sinal", "coletor_voltou", "backup_falhou", "teste"}
+TIPOS = {"chamado_aberto", "chamado_resolvido", "chamado_reaberto", "equipamento_oscilando", "coletor_sem_sinal",
+         "coletor_voltou", "backup_falhou", "teste"}
 
 
 def enfileirar(conn, provedor: int | None, tipo: str, titulo: str, texto: str) -> None:

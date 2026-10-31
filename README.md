@@ -80,6 +80,14 @@ Os equipamentos contam pelo LLDP quem está ligado em cada porta (LLDP-MIB, lida
 - **CTOs e passivos:** não falam LLDP e mantêm o pai que já têm.
 - **Laboratório:** o agente simulado (`python -m app.snmpsim`) responde à LLDP-MIB com os vizinhos da rede do `seed.py`. Depois de `python -m app.cli lab preparar`, rode `python -m app.cli lldp`.
 
+## Equipamento oscilando
+
+Quando a mesma causa raiz volta a cair até **30 minutos** depois de o chamado ir para "Resolvido" (e antes de o técnico fechá-lo), o **mesmo chamado é reaberto**, em vez de abrir outro. A linha do tempo registra cada reabertura e quanto tempo o equipamento ficou no ar.
+
+- **Avisos:** a 1ª e a 2ª reabertura avisam ("chamado reaberto"). Na **3ª**, o chamado vira **oscilando**, com um único aviso. Daí em diante, as idas e vindas desse chamado não mandam mais mensagens; ele continua no painel, com o chip "Oscilando".
+- **Novo chamado:** um chamado já fechado pelo técnico, ou resolvido há mais de 30 minutos, dá lugar a um chamado novo.
+- **Métricas:** os alertas de todas as quedas ficam no mesmo chamado. Cinco quedas da OLT-02 dão 25 alertas e 1 chamado.
+
 ## Clientes por CTO pelo relatório do ERP
 
 O número de clientes de cada CTO vem do relatório que o ERP exporta: IXC Soft, MK-Auth, SGP ou uma planilha. Qualquer CSV com uma linha por cliente e a caixa (CTO) de cada um serve. Em **Importar topologia**, escolha o arquivo: o ProvNOC soma os clientes por CTO e monta um CSV só com `nome, tipo, pai, clientes`, que passa pela mesma análise, com prévia, tudo ou nada, auditoria e desfazer.
