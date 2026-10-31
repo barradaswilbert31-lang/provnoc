@@ -64,6 +64,8 @@ while pronto == "Login:":
     else:
         break
 comandos = [
+    # a WebFig não aceita o admin com senha em branco: senha de laboratório
+    f"/user set admin password={SENHA}",
     f"/system identity set name={NOME}",
     f"/ip address add address={IP}/30 interface=ether2",
     "/ip neighbor discovery-settings set discover-interface-list=all protocol=cdp,lldp,mndp",

@@ -25,6 +25,7 @@ python lab/routeros/configurar.py 5002 CHR-OLT-B 10.99.0.2
 
 Sem aceleração de hardware (KVM), o boot leva alguns minutos. O `configurar.py` espera o console, entra como admin e configura cada roteador:
 
+- senha do admin (`provnoc-chr-lab`, só de laboratório);
 - identidade e IP no cabo entre os dois;
 - descoberta de vizinhos com LLDP;
 - SNMP com a comunidade `comunidade-do-chr-123` (a `public` é desligada);
@@ -34,7 +35,7 @@ Se ele falhar por demora no boot, rode de novo.
 
 ## Ver e testar na mão
 
-1. **Ver os roteradores:** abra a **WebFig**, a tela web do próprio RouterOS: http://127.0.0.1:8081 (CHR-POP-A) e http://127.0.0.1:8082 (CHR-OLT-B). Entre com o usuário `admin` e a senha em branco. Em *IP → Neighbors*, cada um mostra o outro; em *IP → SNMP*, a configuração.
+1. **Ver os roteradores:** abra a **WebFig**, a tela web do próprio RouterOS: http://127.0.0.1:8081 (CHR-POP-A) e http://127.0.0.1:8082 (CHR-OLT-B). Entre com o usuário `admin` e a senha `provnoc-chr-lab` (definida pelo `configurar.py`; a WebFig não aceita a senha em branco). Em *IP → Neighbors*, cada um mostra o outro; em *IP → SNMP*, a configuração.
 2. **Ver o que o ProvNOC lê:** em `backend/`, rode `python ../lab/routeros/observar.py`. A cada 3 segundos, ele mostra o estado da ether2, o uptime e o vizinho LLDP de cada roteador, lidos pelo cliente SNMP do ProvNOC.
 3. **Derrubar uma porta:** na WebFig do CHR-OLT-B, vá em *Interfaces*, selecione a **ether2** e clique em *Disable*. Em poucos segundos o `observar.py` mostra "ether2 CAÍDA". Clique em *Enable* para voltar.
 
