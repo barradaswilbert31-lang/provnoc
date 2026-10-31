@@ -180,6 +180,9 @@ def main() -> None:
     from .db import engine
 
     credencial = settings.credencial_snmp
+    if getattr(credencial, "cifra", False):
+        raise SystemExit("O agente simulado só faz SNMPv3 com autenticação (authNoPriv): deixe SNMP_PRIV_PASSWORD "
+                         "vazio para usá-lo. A criptografia é validada contra o snmpd do net-snmp (README).")
     if not credencial:
         raise SystemExit("Defina SNMP_PORT (por exemplo 1161) e SNMP_COMMUNITY, ou SNMP_VERSION=3 "
                          "com SNMP_USER e SNMP_AUTH_PASSWORD, no .env.")

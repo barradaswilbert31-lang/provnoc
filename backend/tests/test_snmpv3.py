@@ -115,11 +115,11 @@ def test_mensagens_adulteradas_so_levantam_snmperror():
             pass
 
 
-def test_mensagem_criptografada_e_recusada_com_aviso_claro():
+def test_mensagem_marcada_como_cifrada_sem_texto_cifrado_e_recusada():
     m = bytearray(RESPOSTA_NET_SNMP)
     pos = RESPOSTA_NET_SNMP.index(bytes.fromhex("040101"))   # msgFlags = auth
     m[pos + 2] = 0x03                                          # auth + priv
-    with pytest.raises(snmp.SnmpError, match="criptografada"):
+    with pytest.raises(snmp.SnmpError, match="encryptedPDU"):        # o ScopedPDU veio em claro
         snmpv3.decodificar_v3(bytes(m))
 
 

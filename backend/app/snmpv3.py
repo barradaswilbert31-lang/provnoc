@@ -1,11 +1,16 @@
-"""SNMPv3 (USM, RFC 3414) no nível authNoPriv: autenticação sem criptografia, em Python puro.
+"""SNMPv3 (USM, RFC 3414): autenticação em Python puro e, opcionalmente, criptografia AES.
 
 A senha nunca trafega: cada mensagem leva uma assinatura HMAC feita com uma chave derivada
 da senha e do engineID do equipamento. Quem captura o tráfego não consegue se passar pelo
-coletor nem alterar as respostas. O conteúdo (uptime, estado da interface) segue legível;
-a criptografia (authPriv, AES) é um passo separado.
+coletor nem alterar as respostas.
 
-Protocolos: "SHA" (usmHMACSHAAuthProtocol, HMAC-SHA-1-96) e "SHA-256"
+authNoPriv: o conteúdo (uptime, estado da interface) segue legível na rede.
+authPriv (com SNMP_PRIV_PASSWORD): o ScopedPDU vai cifrado com AES-128 em modo CFB
+(usmAesCfb128Protocol, RFC 3826). O AES vem da biblioteca cryptography, que é binária e por
+isso só é exigida onde a criptografia é usada (o agente coletor, em Linux); a plataforma e o
+resto do SNMP continuam em Python puro.
+
+Protocolos de autenticação: "SHA" (usmHMACSHAAuthProtocol, HMAC-SHA-1-96) e "SHA-256"
 (usmHMAC192SHA256AuthProtocol, RFC 7860).
 """
 import hashlib
@@ -21,6 +26,7 @@ from .snmp import (GET_REQUEST, GET_RESPONSE, INTEGER, NULO, OCTETS, REPORT, SEQ
                    codificar_inteiro, codificar_oid, tlv)
 
 PROTOCOLOS = {"SHA": (hashlib.sha1, 12), "SHA-256": (hashlib.sha256, 24)}   # (hash, bytes da assinatura)
+PROTOCOLOS_PRIV = {"AES": 16}         # AES-128-CFB: chave de 16 bytes (RFC 3826)
 FLAG_AUTH, FLAG_PRIV, FLAG_REPORTAVEL = 0x01, 0x02, 0x04
 MODELO_USM = 3
 MAX_TAMANHO = 65507
@@ -37,6 +43,7 @@ ERROS_REPORT = {
     USM_STATS + "6.0": "erro de decifragem",
 }
 FORA_DA_JANELA, ENGINE_DESCONHECIDO = USM_STATS + "2.0", USM_STATS + "4.0"
+ERRO_AUTORIZACAO = 16   # authorizationError (RFC 3416): o snmpd recusa o nível de segurança ou o OID
 
 
 @dataclass(frozen=True)
@@ -44,6 +51,8 @@ class UsuarioV3:
     nome: str
     senha: str = field(repr=False)          # nunca aparece em log nem em mensagem de erro
     protocolo: str = "SHA-256"
+    senha_priv: str | None = field(default=None, repr=False)   # com ela, authPriv (AES)
+    protocolo_priv: str = "AES"
 
     def __post_init__(self):
         if not 1 <= len(self.nome.encode()) <= 32:
@@ -52,6 +61,19 @@ class UsuarioV3:
             raise ValueError("SNMP_AUTH_PROTOCOL precisa ser SHA ou SHA-256")
         if len(self.senha) < 12:
             raise ValueError("SNMP_AUTH_PASSWORD precisa ter 12 caracteres ou mais")
+        if self.senha_priv is not None:
+            if self.protocolo_priv not in PROTOCOLOS_PRIV:
+                raise ValueError("SNMP_PRIV_PROTOCOL precisa ser AES")
+            if len(self.senha_priv) < 12:
+                raise ValueError("SNMP_PRIV_PASSWORD precisa ter 12 caracteres ou mais")
+
+    @property
+    def cifra(self) -> bool:
+        return self.senha_priv is not None
+
+    @property
+    def nivel(self) -> str:
+        return "authPriv" if self.cifra else "authNoPriv"
 
 
 # ---------------- chaves (RFC 3414, A.2) ----------------
@@ -73,6 +95,37 @@ def chave_local(usuario: UsuarioV3, engine_id: bytes) -> bytes:
     return localizar(chave_mestra(usuario.senha, usuario.protocolo), engine_id, usuario.protocolo)
 
 
+def chave_priv(usuario: UsuarioV3, engine_id: bytes) -> bytes:
+    """Chave do AES: a senha de privacidade localizada com o hash da autenticação; o AES-128
+    usa os primeiros 16 bytes (RFC 3826, 1.2)."""
+    kul = localizar(chave_mestra(usuario.senha_priv, usuario.protocolo), engine_id, usuario.protocolo)
+    return kul[:PROTOCOLOS_PRIV[usuario.protocolo_priv]]
+
+
+def aes_cfb(chave: bytes, boots: int, tempo: int, sal: bytes, dados: bytes, cifrar: bool) -> bytes:
+    """AES-128-CFB do usmAesCfb128Protocol. IV = engineBoots, engineTime (do motor autoritativo,
+    o agente) e o sal de 8 bytes que vai em msgPrivacyParameters (RFC 3826, 3.1.2.1)."""
+    try:
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+    except ImportError:
+        raise SnmpError("SNMPv3 com criptografia precisa da biblioteca cryptography "
+                        "(pip install cryptography, no computador do agente coletor)") from None
+    if len(chave) != 16 or len(sal) != 8:
+        raise SnmpError("chave ou sal de criptografia com tamanho errado")
+    iv = boots.to_bytes(4, "big") + tempo.to_bytes(4, "big") + sal
+    c = Cipher(algorithms.AES(chave), modes.CFB(iv))
+    op = c.encryptor() if cifrar else c.decryptor()
+    return op.update(dados) + op.finalize()
+
+
+def criptografia_disponivel() -> bool:
+    try:
+        import cryptography.hazmat.primitives.ciphers  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
 def _assinar(chave: bytes, mensagem: bytes, protocolo: str) -> bytes:
     hashf, n = PROTOCOLOS[protocolo]
     return hmac.new(chave, mensagem, hashf).digest()[:n]
@@ -91,17 +144,22 @@ def pdu_get(request_id: int, oids: list[str]) -> bytes:
 
 def montar_v3(msg_id: int, flags: int, engine_id: bytes, boots: int, tempo: int, usuario: str | bytes,
               pdu: bytes, chave: bytes | None = None, protocolo: str = "SHA",
-              contexto: bytes | None = None) -> bytes:
-    """Mensagem SNMPv3 completa. Com FLAG_AUTH, assina com a chave localizada."""
+              contexto: bytes | None = None, priv: tuple[bytes, bytes] | None = None) -> bytes:
+    """Mensagem SNMPv3 completa. Com FLAG_PRIV, cifra o ScopedPDU com priv = (chave AES, sal);
+    com FLAG_AUTH, assina com a chave localizada (a assinatura cobre o texto já cifrado)."""
     nome = usuario if isinstance(usuario, bytes) else usuario.encode()
+    escopo = tlv(SEQUENCIA, tlv(OCTETS, engine_id if contexto is None else contexto)
+                 + tlv(OCTETS, b"") + pdu)
+    sal = b""
+    if flags & FLAG_PRIV:
+        chave_aes, sal = priv
+        escopo = tlv(OCTETS, aes_cfb(chave_aes, boots, tempo, sal, escopo, cifrar=True))
 
     def montar(auth: bytes) -> bytes:
         cabecalho = tlv(SEQUENCIA, codificar_inteiro(msg_id) + codificar_inteiro(MAX_TAMANHO)
                         + tlv(OCTETS, bytes([flags])) + codificar_inteiro(MODELO_USM))
         usm = tlv(SEQUENCIA, tlv(OCTETS, engine_id) + codificar_inteiro(boots) + codificar_inteiro(tempo)
-                  + tlv(OCTETS, nome) + tlv(OCTETS, auth) + tlv(OCTETS, b""))
-        escopo = tlv(SEQUENCIA, tlv(OCTETS, engine_id if contexto is None else contexto)
-                     + tlv(OCTETS, b"") + pdu)
+                  + tlv(OCTETS, nome) + tlv(OCTETS, auth) + tlv(OCTETS, sal))
         return tlv(SEQUENCIA, codificar_inteiro(snmp.VERSAO_V3) + cabecalho + tlv(OCTETS, usm) + escopo)
 
     if not flags & FLAG_AUTH:
@@ -146,9 +204,31 @@ def _octetos(d: bytes, pos: int, limite: int, maximo: int = 1024) -> tuple[bytes
     return d[a:b], a, b, b
 
 
+def ler_scoped(d: bytes, a: int, b: int) -> dict:
+    """ScopedPDU em texto claro: contexto e o PDU."""
+    contexto, _, _, q = _octetos(d, a, b, 32)
+    _, _, _, q = _octetos(d, q, b, 32)              # contextName
+    tipo, pa, pb = _tlv(d, q, b)
+    if pb != b or tipo not in (GET_REQUEST, GET_RESPONSE, REPORT):
+        raise SnmpError("PDU não suportado")
+    return {"contexto": contexto, "tipo_pdu": tipo, **snmp.ler_pdu(d[pa:pb])}
+
+
+def decifrar(msg: dict, chave_aes: bytes) -> dict:
+    """Abre o ScopedPDU de uma mensagem authPriv (já com a assinatura conferida)."""
+    if len(msg["priv"]) != 8:
+        raise SnmpError("msgPrivacyParameters precisa ter 8 bytes")
+    claro = aes_cfb(chave_aes, msg["boots"], msg["tempo"], msg["priv"], msg["cifrado"], cifrar=False)
+    t, a, b = _tlv(claro, 0, len(claro))
+    if t != SEQUENCIA or b != len(claro):
+        raise SnmpError("erro de decifragem (chave de privacidade errada?)")
+    return {**msg, **ler_scoped(claro, a, b)}
+
+
 def decodificar_v3(d: bytes) -> dict:
-    """Decodifica uma mensagem SNMPv3 sem criptografia. Guarda onde está a assinatura
-    (auth_pos) para conferi-la sobre os bytes recebidos, e não sobre uma recodificação."""
+    """Decodifica uma mensagem SNMPv3. Guarda onde está a assinatura (auth_pos) para conferi-la
+    sobre os bytes recebidos, e não sobre uma recodificação. Numa mensagem cifrada (authPriv),
+    o PDU fica em "cifrado" até decifrar() (tipo_pdu None)."""
     t, ini, fim = _tlv(d, 0, len(d))
     if t != SEQUENCIA or fim != len(d):
         raise SnmpError("mensagem inválida")
@@ -176,23 +256,23 @@ def decodificar_v3(d: bytes) -> dict:
     tempo, q = _int(d, q, ub)
     usuario, _, _, q = _octetos(d, q, ub, 32)
     auth, auth_ini, auth_fim, q = _octetos(d, q, ub, 64)
-    _, _, _, q = _octetos(d, q, ub, 64)             # msgPrivacyParameters
+    priv, _, _, q = _octetos(d, q, ub, 64)          # msgPrivacyParameters (o sal do AES)
     if q != ub:
         raise SnmpError("parâmetros de segurança com bytes sobrando")
     p = b
+    base = {"msg_id": msg_id, "flags": flags, "engine_id": engine_id, "boots": boots, "tempo": tempo,
+            "usuario": usuario, "auth": auth, "auth_pos": (auth_ini, auth_fim), "priv": priv}
     if flags & FLAG_PRIV:
-        raise SnmpError("mensagem criptografada (authPriv) não suportada")
+        if not flags & FLAG_AUTH:
+            raise SnmpError("privacidade sem autenticação não existe no USM")
+        t, a, b = _tlv(d, p, fim)                   # encryptedPDU
+        if t != OCTETS or b != fim:
+            raise SnmpError("encryptedPDU inválido")
+        return {**base, "cifrado": d[a:b], "tipo_pdu": None, "varbinds": []}
     t, a, b = _tlv(d, p, fim)                       # ScopedPDU
     if t != SEQUENCIA or b != fim:
         raise SnmpError("ScopedPDU inválido")
-    contexto, _, _, q = _octetos(d, a, b, 32)
-    _, _, _, q = _octetos(d, q, b, 32)              # contextName
-    tipo, pa, pb = _tlv(d, q, b)
-    if pb != b or tipo not in (GET_REQUEST, GET_RESPONSE, REPORT):
-        raise SnmpError("PDU não suportado")
-    return {"msg_id": msg_id, "flags": flags, "engine_id": engine_id, "boots": boots, "tempo": tempo,
-            "usuario": usuario, "auth": auth, "auth_pos": (auth_ini, auth_fim), "contexto": contexto,
-            "tipo_pdu": tipo, **snmp.ler_pdu(d[pa:pb])}
+    return {**base, **ler_scoped(d, a, b)}
 
 
 def assinatura_confere(d: bytes, msg: dict, chave: bytes, protocolo: str) -> bool:
@@ -256,8 +336,13 @@ def descobrir(ip: str, porta: int, timeout: float, tentativas: int = 1) -> Motor
 
 def _get_assinado(ip, porta, oids, usuario: UsuarioV3, motor: Motor, chave: bytes, timeout, tentativas):
     msg_id, req_id = _novo_id(), _novo_id()
-    pedido = montar_v3(msg_id, FLAG_AUTH | FLAG_REPORTAVEL, motor.engine_id, motor.boots,
-                       motor.tempo_agora(), usuario.nome, pdu_get(req_id, oids), chave, usuario.protocolo)
+    flags, priv, chave_aes = FLAG_AUTH | FLAG_REPORTAVEL, None, None
+    if usuario.cifra:
+        chave_aes = chave_priv(usuario, motor.engine_id)
+        flags |= FLAG_PRIV
+        priv = (chave_aes, os.urandom(8))           # sal novo a cada mensagem: o IV nunca se repete
+    pedido = montar_v3(msg_id, flags, motor.engine_id, motor.boots, motor.tempo_agora(), usuario.nome,
+                       pdu_get(req_id, oids), chave, usuario.protocolo, priv=priv)
     nome = usuario.nome.encode()
 
     def aceitar(dados: bytes):
@@ -269,6 +354,15 @@ def _get_assinado(ip, porta, oids, usuario: UsuarioV3, motor: Motor, chave: byte
             return None
         assinada = bool(m["flags"] & FLAG_AUTH) and m["engine_id"] == motor.engine_id \
             and assinatura_confere(dados, m, chave, usuario.protocolo)
+        if m["flags"] & FLAG_PRIV:
+            if not assinada or not usuario.cifra:
+                return None                          # só se decifra o que veio assinado
+            try:
+                m = decifrar(m, chave_aes)
+            except SnmpError:
+                return None
+        elif usuario.cifra and m["tipo_pdu"] == GET_RESPONSE:
+            return None                              # pedimos sigilo: resposta em texto claro é descartada
         if m["tipo_pdu"] == REPORT:
             oid = m["varbinds"][0][0] if m["varbinds"] else ""
             if oid == FORA_DA_JANELA and assinada:
@@ -287,7 +381,9 @@ def _get_assinado(ip, porta, oids, usuario: UsuarioV3, motor: Motor, chave: byte
         with _trava:
             _motores[(ip, porta)] = Motor(m["engine_id"], m["boots"], m["tempo"], time.monotonic())
         if m["erro"] != 0:
-            raise SnmpError(f"o agente devolveu erro {m['erro']}")
+            raise SnmpError(f"o agente devolveu erro {m['erro']}" + (": acesso negado (o usuário exige outro nível de "
+                                                                 "segurança, como authPriv, ou não pode ler esse OID)"
+                                                                 if m["erro"] == ERRO_AUTORIZACAO else ""))
         return dict(m["varbinds"])
 
     return snmp.trocar(ip, porta, pedido, timeout, aceitar, tentativas)
@@ -295,7 +391,8 @@ def _get_assinado(ip, porta, oids, usuario: UsuarioV3, motor: Motor, chave: byte
 
 def get(ip: str, oids: list[str], usuario: UsuarioV3, porta: int = 161,
         timeout: float = 1.0, tentativas: int = 1) -> tuple[dict, float]:
-    """GET autenticado. Devolve ({oid: valor ou None}, tempo de resposta em ms do GET assinado)."""
+    """GET autenticado (e cifrado, com senha de privacidade). Devolve ({oid: valor ou None},
+    tempo de resposta em ms do GET assinado)."""
     if not isinstance(usuario, UsuarioV3):
         raise SnmpError("credencial SNMPv3 inválida")
     with _trava:
@@ -315,4 +412,10 @@ def get(ip: str, oids: list[str], usuario: UsuarioV3, porta: int = 161,
                     _motores.pop((ip, porta), None)
                 else:
                     _motores[(ip, porta)] = motor
+        except SnmpError as e:
+            if usuario.cifra and str(e).startswith("sem resposta"):
+                # o net-snmp descarta, sem avisar, o que não consegue decifrar
+                raise type(e)(f"{e} (com criptografia, uma senha de privacidade errada também deixa "
+                                "o agente sem responder)") from None
+            raise
     raise SnmpError(f"SNMPv3: {ip} continua recusando a janela de tempo ou o engineID")

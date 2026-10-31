@@ -1,5 +1,6 @@
 # Dependências da API em produção (sem as de teste). Todas em Python puro.
 alembic==1.20.0
+cryptography==44.0.2   # só para o SNMPv3 cifrado (authPriv); binária, por isso fora do ambiente Windows
 fastapi==0.143.0
 pg8000==1.31.5
 pydantic==2.14.0
