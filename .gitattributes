@@ -1,1 +1,9 @@
-* text=autodeploy/* text eol=lf
+* text=auto
+# arquivos da implantação rodam em Linux
+deploy/* text eol=lf
+# binários: nunca converter fim de linha
+*.docx binary
+*.pdf binary
+*.png binary
+*.jpg binary
+*.zip binary
