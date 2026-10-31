@@ -8,6 +8,7 @@ class Node:
     parent: str | None = None
     clients: int = 0          # só nas folhas (CTOs)
     status: str = "up"        # up | down
+    reserva: str | None = None   # pai reserva (segundo uplink, anel): só cai junto se os dois pais caírem
 
 
 Rede = dict[str, Node]
@@ -33,22 +34,72 @@ def descendants(rede: Rede, name: str) -> list[str]:
     return result
 
 
+def isolados(rede: Rede, falhos: set[str]) -> list[str]:
+    """Quem fica sem caminho quando os falhos param: eles e quem tem o pai (e o pai reserva, se
+    houver) entre os isolados. Sem pai reserva, é o mesmo que o equipamento e tudo abaixo dele."""
+    fora = {n for n in falhos if n in rede}
+    mudou = True
+    while mudou:
+        mudou = False
+        for n in rede.values():
+            if n.name in fora or n.parent is None or n.parent not in fora:
+                continue
+            if n.reserva is None or n.reserva not in rede or n.reserva in fora:
+                fora.add(n.name)
+                mudou = True
+    return sorted(fora)
+
+
+def alcancaveis(rede: Rede, name: str) -> list[str]:
+    """Quem depende do equipamento por algum caminho (pelo pai ou pelo pai reserva)."""
+    saida, fila = [], [name]
+    while fila:
+        atual = fila.pop(0)
+        for n in rede.values():
+            if (n.parent == atual or n.reserva == atual) and n.name not in saida and n.name != name:
+                saida.append(n.name)
+                fila.append(n.name)
+    return saida
+
+
 def fail(rede: Rede, name: str) -> None:
-    """Simula a queda: o equipamento e tudo abaixo dele ficam sem resposta."""
-    for n in [name] + descendants(rede, name):
+    """Simula a queda: o equipamento e quem ficar sem caminho (contando o que já está fora) param."""
+    fora = {n.name for n in rede.values() if n.status == "down"} | {name}
+    for n in isolados(rede, fora):
         rede[n].status = "down"
 
 
+def _explicado_por_cima(rede: Rede, n: Node) -> bool:
+    """A queda de n é efeito de uma queda acima: o pai está fora e o pai reserva também (ou não há)."""
+    pai = rede.get(n.parent) if n.parent else None
+    if pai is None or pai.status != "down":
+        return False
+    reserva = rede.get(n.reserva) if n.reserva else None
+    return reserva is None or reserva.status == "down"
+
+
 def root_causes(rede: Rede) -> list[str]:
-    """Causa raiz = fora do ar cujo pai não está fora do ar (ou não tem pai)."""
-    roots = []
+    """Causa raiz = fora do ar cuja queda não é explicada por cima: sem pai, pai no ar ou, com
+    caminho redundante, o pai reserva no ar."""
+    return sorted(n.name for n in rede.values() if n.status == "down" and not _explicado_por_cima(rede, n))
+
+
+def ramo_afetado(rede: Rede, root: str, raizes: set[str] | None = None) -> list[str]:
+    """A causa raiz e quem caiu por causa dela: descendo pelos filhos, só os fora do ar que não são
+    causa raiz por conta própria (um filho com o pai reserva no ar é causa raiz, não efeito)."""
+    raizes = set(root_causes(rede)) if raizes is None else raizes
+    filhos: dict[str, list[str]] = {}
     for n in rede.values():
-        if n.status != "down":
-            continue
-        pai = rede.get(n.parent) if n.parent else None
-        if pai is None or pai.status != "down":
-            roots.append(n.name)
-    return sorted(roots)
+        if n.parent:
+            filhos.setdefault(n.parent, []).append(n.name)
+    ramo, fila = [root], [root]
+    while fila:
+        atual = fila.pop(0)
+        for f in sorted(filhos.get(atual, [])):
+            if rede[f].status == "down" and f not in raizes:
+                ramo.append(f)
+                fila.append(f)
+    return ramo
 
 
 def priority(clients: int) -> str:
@@ -60,11 +111,11 @@ def priority(clients: int) -> str:
 
 
 def correlate(rede: Rede) -> list[Incident]:
-    """Um incidente por causa raiz, com impacto e alertas suprimidos."""
+    """Um incidente por causa raiz, com impacto (só o que caiu de fato) e alertas suprimidos."""
     incidentes = []
-    for root in root_causes(rede):
-        subtree = [root] + descendants(rede, root)
-        clients = sum(rede[x].clients for x in subtree)
-        suppressed = [x for x in subtree[1:] if rede[x].status == "down"]
-        incidentes.append(Incident(root, subtree, suppressed, clients, priority(clients)))
+    raizes = root_causes(rede)
+    for root in raizes:
+        ramo = ramo_afetado(rede, root, set(raizes))
+        clients = sum(rede[x].clients for x in ramo)
+        incidentes.append(Incident(root, ramo, ramo[1:], clients, priority(clients)))
     return incidentes

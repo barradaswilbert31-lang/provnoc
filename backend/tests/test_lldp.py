@@ -118,9 +118,9 @@ def _existentes(pais=None):
 def test_sugere_os_pais_pela_raiz_com_confianca_alta():
     s = lldp.sugerir(_leituras(), _existentes())
     assert s["raiz"] == "Backbone"
-    assert s["conteudo"].splitlines() == ["nome,tipo,pai", "Backbone,router,", "POP-A,pop,Backbone",
-                                          "POP-B,pop,Backbone", "OLT-01,olt,POP-A", "OLT-02,olt,POP-A",
-                                          "OLT-03,olt,POP-B"]
+    assert s["conteudo"].splitlines() == ["nome,tipo,pai,pai_reserva", "Backbone,router,,", "POP-A,pop,Backbone,",
+                                          "POP-B,pop,Backbone,", "OLT-01,olt,POP-A,", "OLT-02,olt,POP-A,",
+                                          "OLT-03,olt,POP-B,"]
     assert {l["confianca"] for l in s["ligacoes"]} == {"alta"} and len(s["ligacoes"]) == 5
     assert s["desconhecidos"] == [] and s["fora_do_alcance"] == [] and s["alternativas"] == []
 
@@ -151,6 +151,7 @@ def test_anel_vira_alternativa_e_raiz_ambigua_pede_raiz():
     leituras["POP-B"].append({"porta_local": "ether9", "vizinho": "OLT-02", "porta_vizinho": "ether2", "ip_vizinho": None})
     s = lldp.sugerir(leituras, _existentes())
     assert s["alternativas"] == [{"equipamento": "OLT-02", "escolhido": "POP-A", "outros": ["POP-B"]}]
+    assert "OLT-02,olt,POP-A,POP-B" in s["conteudo"]                 # o outro lado do anel vira o pai reserva
     with pytest.raises(lldp.SugestaoInvalida, match="mais de uma"):
         lldp.sugerir(_leituras(), _existentes({"POP-B": None}))
     assert lldp.sugerir(_leituras(), _existentes({"POP-B": None}), "Backbone")["raiz"] == "Backbone"

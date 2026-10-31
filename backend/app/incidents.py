@@ -1,7 +1,7 @@
 from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Engine
 
-from .correlation import correlate, descendants, priority
+from .correlation import correlate, isolados, priority, ramo_afetado, root_causes
 from . import manutencao
 from .notificacoes import enfileirar, link
 from .provedores import principal
@@ -98,7 +98,7 @@ def _sincronizar(engine: Engine, provedor: int) -> list[str]:
                               f"{inc.clients} clientes")
 
             # incidentes ativos abaixo desta causa raiz passam a fazer parte dela
-            abaixo = set(descendants(rede, root))
+            abaixo = set(inc.devices[1:])
             for r, a in ativos.items():
                 if r in abaixo and a.id not in unidos:
                     conn.execute(
@@ -117,8 +117,8 @@ def _sincronizar(engine: Engine, provedor: int) -> list[str]:
         for root, idx in interfaces.items():
             if root in ativos or root in em_manutencao or root not in rede or _ancestral_fora(rede, root):
                 continue                 # já tem chamado, está em manutenção ou uma queda acima já cobre
-            ramo = [root] + descendants(rede, root)
-            clientes = sum(rede[x].clients for x in ramo)
+            # quem fica sem serviço se esta interface cai (quem tem outro caminho não conta)
+            clientes = sum(rede[x].clients for x in isolados(rede, {root}))
             pr = priority(clientes)
             recente = _resolvido_ha_pouco(conn, provedor, root)
             if recente is not None:
@@ -243,6 +243,7 @@ def vincular_alertas(engine: Engine, provedor: int | str | None = None) -> None:
 
 def _vincular(engine: Engine, provedor: int) -> None:
     rede = load_rede(engine, provedor)
+    raizes = set(root_causes(rede))
     ligar = text(
         "UPDATE alerts SET incident_id = :i, suppressed = (d.name <> :root) "
         "FROM devices d WHERE alerts.device_id = d.id AND alerts.incident_id IS NULL "
@@ -259,7 +260,7 @@ def _vincular(engine: Engine, provedor: int) -> None:
             f"WHERE i.provedor_id = :p AND i.status IN {ATIVOS}"), {"p": provedor}).all()
         for inc in ativos:
             conn.execute(ligar, {"i": inc.id, "root": inc.root, "p": provedor,
-                                 "n": [inc.root] + descendants(rede, inc.root)})
+                                 "n": ramo_afetado(rede, inc.root, raizes) if inc.root in raizes else [inc.root]})
         for _ in range(5):   # uniões em cadeia
             if conn.execute(mover).rowcount == 0:
                 break
