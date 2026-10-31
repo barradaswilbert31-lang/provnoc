@@ -5,6 +5,7 @@ Dois roteadores MikroTik **CHR 7.16.2** rodando em QEMU dentro de um contêiner 
 ```
 CHR-POP-A ether2 (10.99.0.1/30) ── cabo virtual ── ether2 (10.99.0.2/30) CHR-OLT-B
    ether1: SNMP na porta 16101                        ether1: SNMP na porta 16102
+   WebFig: http://127.0.0.1:8081                      WebFig: http://127.0.0.1:8082
    console serial: TCP 5001                           console serial: TCP 5002
 ```
 
@@ -16,7 +17,8 @@ Rode na raiz do repositório:
 docker build -t provnoc-chr:7.16.2 lab/routeros
 docker run -d --name provnoc-chr -v "$PWD/lab/routeros/iniciar.sh:/iniciar.sh:ro" \
   -p 127.0.0.1:16101:16101/udp -p 127.0.0.1:16102:16102/udp \
-  -p 127.0.0.1:5001:5001 -p 127.0.0.1:5002:5002 provnoc-chr:7.16.2 sh /iniciar.sh
+  -p 127.0.0.1:5001:5001 -p 127.0.0.1:5002:5002 -p 127.0.0.1:8081:8081 -p 127.0.0.1:8082:8082 \
+  provnoc-chr:7.16.2 sh /iniciar.sh
 python lab/routeros/configurar.py 5001 CHR-POP-A 10.99.0.1
 python lab/routeros/configurar.py 5002 CHR-OLT-B 10.99.0.2
 ```
@@ -29,6 +31,12 @@ Sem aceleração de hardware (KVM), o boot leva alguns minutos. O `configurar.py
 - um usuário SNMPv3 `provnocv3` com SHA e AES (`security=private`).
 
 Se ele falhar por demora no boot, rode de novo.
+
+## Ver e testar na mão
+
+1. **Ver os roteradores:** abra a **WebFig**, a tela web do próprio RouterOS: http://127.0.0.1:8081 (CHR-POP-A) e http://127.0.0.1:8082 (CHR-OLT-B). Entre com o usuário `admin` e a senha em branco. Em *IP → Neighbors*, cada um mostra o outro; em *IP → SNMP*, a configuração.
+2. **Ver o que o ProvNOC lê:** em `backend/`, rode `python ../lab/routeros/observar.py`. A cada 3 segundos, ele mostra o estado da ether2, o uptime e o vizinho LLDP de cada roteador, lidos pelo cliente SNMP do ProvNOC.
+3. **Derrubar uma porta:** na WebFig do CHR-OLT-B, vá em *Interfaces*, selecione a **ether2** e clique em *Disable*. Em poucos segundos o `observar.py` mostra "ether2 CAÍDA". Clique em *Enable* para voltar.
 
 ## Validar
 
