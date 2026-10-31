@@ -432,7 +432,8 @@ function noArvore(n, filhos) {
       ? h("em", { class: "warn" }, IF_ROTULO[n.if_status] || "interface " + n.if_status) : null,
     n.role ? h("em", {}, n.role === "causa_raiz" ? "causa raiz" : "suprimido") : null,
     suspeito ? h("em", {}, "falha " + n.fail_streak + "/" + n.down_after) : null,
-    n.manutencao ? h("em", { class: "manut" }, "em manutenção") : null);
+    n.manutencao ? h("em", { class: "manut" }, "em manutenção") : null,
+    n.reserva ? h("span", { class: "muted", title: "Pai reserva: o caminho alternativo" }, "reserva: " + n.reserva) : null);
   if (!kids.length) return caixa;
   const folhas = kids.every(k => !(filhos[k.name] || []).length);
   return h("div", { class: "branch" }, caixa,
@@ -1156,7 +1157,7 @@ async function telaImportar() {
     p.linhas.length ? h("div", { class: "tabela-caixa" }, tabelaPrevia(p)) : null) : null;
   return shell("Importar topologia", "Cadastre equipamentos por CSV, com análise antes de gravar", [], [
     h("div", { class: "card" }, passo("1", "Arquivo"),
-      h("p", { class: "muted" }, "Colunas: nome, tipo, pai (obrigatórias); ip e clientes (opcionais). Separador vírgula ou ponto e vírgula. Tipos: router, pop, olt, cto, switch, radio. Clientes só em equipamentos sem filhos. Equipamentos que não estão no arquivo não são alterados."),
+      h("p", { class: "muted" }, "Colunas: nome, tipo, pai (obrigatórias); ip, clientes e pai_reserva (opcionais; o pai reserva é o segundo caminho, como num anel). Separador vírgula ou ponto e vírgula. Tipos: router, pop, olt, cto, switch, radio. Clientes só em equipamentos sem filhos. Equipamentos que não estão no arquivo não são alterados."),
       zbx.configurado ? h("p", { class: "muted" }, "Do Zabbix: hosts com as tags provnoc:tipo e provnoc:pai (e provnoc:clientes, nas folhas). O IP vem da interface principal do host.") : null,
       h("p", { class: "muted" }, lldpInfo && lldpInfo.equipamentos
         ? "Do LLDP: " + lldpInfo.equipamentos + " equipamento(s) lido(s) pelos coletores, " + atras(lldpInfo.coletado_em)
@@ -1629,7 +1630,9 @@ async function telaEquipamento(arg) {
         c.name + (c.clients ? " · " + c.clients + " cl." : "")))
     : [h("span", { class: "muted" }, "Nenhum (equipamento folha)")];
   const hier = h("div", { class: "card" }, h("h3", {}, "Hierarquia"),
-    info([["Pai", d.parent ? h("a", { href: ligacao(d.parent) }, d.parent) : "— (raiz da rede)"]]),
+    info([["Pai", d.parent ? h("a", { href: ligacao(d.parent) }, d.parent) : "— (raiz da rede)"],
+          d.reserva ? ["Pai reserva", h("span", {}, h("a", { href: ligacao(d.reserva) }, d.reserva),
+            h("span", { class: "muted" }, " · só fica isolado se os dois pais caírem"))] : null].filter(Boolean)),
     h("p", { class: "muted secao" }, "Filhos diretos (" + d.children.length + ")"),
     h("div", { class: "chips" }, filhos),
     d.incident ? h("div", { class: "notices" }, h("div", { class: "notice bad" }, icone("alerta"),

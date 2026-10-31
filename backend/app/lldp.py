@@ -5,6 +5,9 @@ todos contaram, monta o grafo de ligações e, a partir da raiz (o roteador de b
 o pai de cada equipamento: o vizinho mais perto da raiz. A sugestão vira um CSV que passa
 pela mesma análise da importação (prévia, tudo ou nada, auditoria e desfazer).
 
+Caminho redundante (anel, dois uplinks): o pai é o vizinho mais perto da raiz e o outro vizinho
+no mesmo nível vira o pai reserva, para a correlação não acusar quem continua no ar pelo outro lado.
+
 Confiança de cada ligação (documento técnico, seção 6.7): "alta" quando os dois lados se
 enxergam; "média" quando só um lado contou. CTOs são passivas e não falam LLDP: continuam
 com o pai que já têm.
@@ -115,9 +118,10 @@ def sugerir(vizinhos: dict[str, list[dict]], existentes: dict, raiz: str | None 
 
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\n")
-    w.writerow(["nome", "tipo", "pai"])
+    reserva = {a["equipamento"]: a["outros"][0] for a in alternativas}
+    w.writerow(["nome", "tipo", "pai", "pai_reserva"])
     for n in sorted(pai, key=lambda x: (nivel[x], x)):
-        w.writerow([n, existentes[n]["type"], pai[n] or ""])
+        w.writerow([n, existentes[n]["type"], pai[n] or "", reserva.get(n, "")])
     fora = sorted(n for n, d in existentes.items() if d.get("ip") and n not in pai)
     return {"raiz": raiz, "conteudo": buf.getvalue(), "ligacoes": ligacoes, "desconhecidos": desconhecidos,
             "fora_do_alcance": fora, "alternativas": alternativas}

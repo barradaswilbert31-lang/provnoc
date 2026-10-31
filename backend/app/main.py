@@ -510,7 +510,7 @@ def topology(user: Usuario = Depends(usuario_atual)):
         papel = None
         if n.status == "down":
             papel = "causa_raiz" if n.name in raizes else "suprimido"
-        resposta.append({"name": n.name, "type": n.type, "parent": n.parent,
+        resposta.append({"name": n.name, "type": n.type, "parent": n.parent, "reserva": n.reserva,
                          "status": n.status, "role": papel,
                          "clients": n.clients, "clients_total": total,
                          "fail_streak": falhas.get(n.name, 0), "down_after": DOWN_AFTER,
@@ -539,8 +539,9 @@ def detalhe_equipamento(nome: str, user: Usuario = Depends(usuario_atual)):
     with engine.connect() as conn:
         d = conn.execute(text(
             "SELECT d.id, d.name, d.type, host(d.ip) AS ip, d.status, d.status_since, d.clients, "
-            "d.snmp_if_index, d.fail_streak, p.name AS parent "
-            "FROM devices d LEFT JOIN devices p ON p.id = d.parent_id WHERE d.provedor_id = :p AND d.name = :n"),
+            "d.snmp_if_index, d.fail_streak, p.name AS parent, r.name AS reserva "
+            "FROM devices d LEFT JOIN devices p ON p.id = d.parent_id LEFT JOIN devices r ON r.id = d.backup_parent_id "
+            "WHERE d.provedor_id = :p AND d.name = :n"),
             {"n": nome, "p": user.provedor_id}).one_or_none()
         if d is None:
             raise HTTPException(404, "Equipamento não encontrado")
@@ -567,7 +568,8 @@ def detalhe_equipamento(nome: str, user: Usuario = Depends(usuario_atual)):
         # o endereço de gerência fica restrito ao NOC e ao gestor
         "ip": d.ip if user.role != "tecnico" else None,
         "clients": d.clients, "clients_total": total, "snmp_if_index": d.snmp_if_index,
-        "fail_streak": d.fail_streak, "down_after": DOWN_AFTER, "parent": d.parent, "manutencao": em_manutencao,
+        "fail_streak": d.fail_streak, "down_after": DOWN_AFTER, "parent": d.parent, "reserva": d.reserva,
+        "manutencao": em_manutencao,
         "children": [{"name": f.name, "type": f.type, "status": f.status, "clients": f.clients}
                      for f in filhos],
         "incident": incidente,
