@@ -157,6 +157,8 @@ class Collector(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_ip: Mapped[str | None] = mapped_column(String(45))
+    # quando o aviso de "sem sinal" foi enfileirado; volta a NULL quando o coletor volta
+    alerta_sem_sinal_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class TopologyImport(Base):
@@ -172,3 +174,25 @@ class TopologyImport(Base):
     changes: Mapped[dict] = mapped_column(JSONB)
     undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     undone_by: Mapped[str | None] = mapped_column(String(30))
+
+
+class Notificacao(Base):
+    """Fila de avisos (Telegram, e-mail). Gravada na mesma transação do evento; o agendador envia
+    depois, então uma rede lenta não atrasa a coleta e nada se perde se a API reiniciar."""
+    __tablename__ = "notificacoes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    criada_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    tipo: Mapped[str] = mapped_column(String(30))
+    titulo: Mapped[str] = mapped_column(String(200))
+    texto: Mapped[str] = mapped_column(Text)
+    # pendente, enviada, falhou (desistiu depois de várias tentativas) ou sem_canal
+    estado: Mapped[str] = mapped_column(String(12), default="pendente", server_default="pendente", index=True)
+    tentativas: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    canais: Mapped[dict | None] = mapped_column(JSONB)   # resultado por canal: {"telegram": "ok", ...}
+    enviada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ultimo_erro: Mapped[str | None] = mapped_column(Text)
+
+    __table_args__ = (
+        CheckConstraint("estado IN ('pendente','enviada','falhou','sem_canal')", name="ck_notificacoes_estado"),
+    )

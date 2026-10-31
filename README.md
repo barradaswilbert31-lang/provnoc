@@ -51,6 +51,16 @@ O IP vem da interface principal do host (SNMP de preferência). Tag ausente não
 
 No Zabbix, crie um token de API (Usuários → Tokens de API) para um usuário com permissão só de leitura nos grupos que interessam. `ZABBIX_GROUP` limita a leitura a um grupo; `ZABBIX_CA_FILE` aceita um certificado próprio. `http://` só é aceito para localhost.
 
+## Notificações (Telegram e e-mail)
+
+Avisos de **chamado aberto** e **resolvido**, **coletor sem sinal** e **de volta**, e **backup que falhou**. Cada aviso é gravado numa fila no banco, na mesma transação do evento, e o agendador envia a fila a cada ciclo: uma rede lenta não atrasa a coleta e nenhum aviso se perde se a API reiniciar ou a internet cair. Um canal que já entregou não recebe de novo na nova tentativa; depois de 5 tentativas o aviso fica como "falhou".
+
+- **Telegram:** `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID` (crie o bot com o @BotFather; o chat id aparece em `https://api.telegram.org/bot<token>/getUpdates`).
+- **E-mail:** `SMTP_HOST`, `SMTP_PORT` (587 com STARTTLS ou 465), `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` e `NOTIFY_EMAIL_TO` (vírgulas para vários).
+- **Links:** com `APP_URL`, cada aviso traz o link da tela (por exemplo, o chamado).
+- **Tela Notificações** (NOC e gestor): canais, fila e histórico com o resultado de cada envio; o gestor tem **Enviar teste**. Pelo terminal: `python -m app.cli avisos` (envia a fila agora) e `avisos-teste`.
+- Sem nenhum canal, os avisos ficam só no histórico. O token e a senha ficam no `.env` e nunca vão para o log, a tela ou o banco.
+
 ## Backup do banco
 
 Backup lógico em Python puro, sem `pg_dump`: o pg8000 usa o `COPY` do PostgreSQL. Cada backup é um `.zip` com todas as tabelas no mesmo instante (transação `REPEATABLE READ`) e um manifesto com a versão do banco (Alembic), o número de linhas e o SHA-256 de cada tabela. O conteúdo inclui usuários e auditoria: guarde uma cópia fora do servidor, com acesso restrito.

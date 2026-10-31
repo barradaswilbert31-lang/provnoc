@@ -7,7 +7,7 @@ from sqlalchemy.engine import Engine
 # Travas consultivas do Postgres (pg_advisory_lock). Valem entre processos: a API com
 # vários workers e o "python -m app.cli coletar" disputam a mesma trava, então dois
 # ciclos nunca gravam medições e mudam estados ao mesmo tempo.
-TRAVAS = {"ciclo": 7301, "limpeza": 7302, "backup": 7303}
+TRAVAS = {"ciclo": 7301, "limpeza": 7302, "backup": 7303, "notificacoes": 7304}
 
 
 @contextmanager

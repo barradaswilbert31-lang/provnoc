@@ -186,7 +186,25 @@ def main() -> None:
     br = sub.add_parser("backup-restaurar", help="restaura um backup num banco NOVO e vazio")
     br.add_argument("arquivo")
     br.add_argument("--destino", required=True, help="endereço do banco vazio (postgresql+pg8000://...)")
+    sub.add_parser("avisos", help="confere coletores sem sinal e envia agora os avisos pendentes")
+    sub.add_parser("avisos-teste", help="manda uma mensagem de teste pelos canais configurados")
     args = ap.parse_args()
+
+    if args.cmd in ("avisos", "avisos-teste"):
+        from . import notificacoes
+        canais = notificacoes.canais_configurados()
+        print("Canais configurados: " + (", ".join(canais) if canais else "nenhum (avisos ficam só no histórico)"))
+        if args.cmd == "avisos-teste":
+            if not canais:
+                raise SystemExit("Preencha TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID, ou SMTP_HOST, SMTP_FROM e NOTIFY_EMAIL_TO no .env.")
+            for canal, r in notificacoes.enviar_agora("Teste do ProvNOC", "Mensagem de teste pela linha de comando.").items():
+                print(f"  {canal}: {r}")
+            return
+        for linha in notificacoes.verificar_coletores(engine):
+            print(f"  coletor: {linha}")
+        r = notificacoes.despachar(engine, limite=500)
+        print(f"Enviados: {r['enviadas']} · com falha: {r['falhas']} · sem canal: {r['sem_canal']}")
+        return
 
     if args.cmd == "criar-usuario":
         criar_usuario(args)

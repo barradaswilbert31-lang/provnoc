@@ -26,7 +26,7 @@ FORMATO = "provnoc-backup-1"
 PREFIXO = "provnoc-"
 # ordem das chaves estrangeiras: quem é referenciado vem antes
 TABELAS = ["alembic_version", "users", "devices", "collectors", "incidents", "incident_events",
-           "alerts", "measurements", "topology_imports", "audit_log"]
+           "alerts", "measurements", "topology_imports", "audit_log", "notificacoes"]
 _NOME = re.compile(r"provnoc-\d{8}-\d{6}(-\d+)?\.zip")
 
 
@@ -217,6 +217,10 @@ def executar(engine: Engine, pasta: str | Path, manter: int, testar: bool = True
             info["apagados"] = [p.name for p in rotacionar(pasta, manter)]
     except Exception as e:
         audit("backup_falha", quem or "agendador", None, str(e)[:500], ip)
+        from .notificacoes import enfileirar, link
+        with engine.begin() as conn:
+            enfileirar(conn, "backup_falhou", "Backup do banco falhou",
+                       f"O backup feito por {quem or 'agendador'} falhou: {str(e)[:300]}" + link("backup"))
         raise
     audit("backup", quem or "agendador", arquivo.name,
           f"{info['linhas']} linhas, {info['tamanho']} bytes"

@@ -19,7 +19,7 @@ from .db import engine
 from .incidents import _evento, codigo, historico, listar, metricas, sync_incidents
 from .repository import load_rede, restore_all, save_status
 from .security import DUMMY_HASH, create_token, criar_desafio, hash_password, ler_desafio, verify_password
-from . import backup, totp
+from . import backup, notificacoes, totp
 import json
 from .cycle import DOWN_AFTER, inject_fault, repair_fault, run_cycle, streaks
 from .topology_import import (DesfazerRecusado, ImportacaoInexistente, ImportacaoInvalida,
@@ -886,6 +886,34 @@ def estado_do_agendador(user: Usuario = Depends(exigir("noc", "gestor"))):
     if agendador is None:
         return {"ativo": False, "modo": None, "motivo": "coleta automática desligada"}
     return agendador.estado()
+
+
+# ---------- notificações ----------
+@app.get("/notificacoes")
+def listar_notificacoes(user: Usuario = Depends(exigir("noc", "gestor"))):
+    """Canais configurados e os avisos mais recentes, com o resultado do envio (NOC e gestor)."""
+    return {"envio_automatico": agendador is not None, **notificacoes.resumo(engine)}
+
+
+@app.post("/notificacoes/teste")
+def testar_notificacoes(request: Request, user: Usuario = Depends(exigir("gestor"))):
+    """Manda uma mensagem de teste agora por todos os canais configurados (gestor)."""
+    if not notificacoes.canais_configurados():
+        raise HTTPException(409, "Nenhum canal configurado: preencha Telegram ou e-mail no .env da plataforma")
+    titulo = "Teste do ProvNOC"
+    texto = (f"Mensagem de teste enviada por {user.username}. Se chegou, os avisos de chamados e de "
+             "coletores vão chegar por aqui." + notificacoes.link("notificacoes"))
+    resultado = notificacoes.enviar_agora(titulo, texto)
+    erros = {c: r for c, r in resultado.items() if r != "ok"}
+    with engine.begin() as conn:
+        conn.execute(text(
+            "INSERT INTO notificacoes (tipo, titulo, texto, estado, tentativas, canais, enviada_em, ultimo_erro) "
+            "VALUES ('teste', :ti, :tx, :e, 1, CAST(:c AS jsonb), CASE WHEN :e = 'enviada' THEN now() END, :u)"),
+            {"ti": titulo, "tx": texto, "e": "falhou" if erros else "enviada", "c": json.dumps(resultado),
+             "u": "; ".join(f"{c}: {r}" for c, r in erros.items()) or None})
+        audit("notificacao_teste", user.username, None, json.dumps(resultado, ensure_ascii=False)[:500],
+              ip_de(request), conn)
+    return {"resultado": resultado}
 
 
 # ---------- backup do banco ----------
