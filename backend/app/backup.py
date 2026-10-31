@@ -25,7 +25,7 @@ from sqlalchemy.engine import Engine
 FORMATO = "provnoc-backup-1"
 PREFIXO = "provnoc-"
 # ordem das chaves estrangeiras: quem é referenciado vem antes
-TABELAS = ["alembic_version", "users", "devices", "collectors", "incidents", "incident_events",
+TABELAS = ["alembic_version", "provedores", "users", "devices", "collectors", "incidents", "incident_events",
            "alerts", "measurements", "topology_imports", "audit_log", "notificacoes"]
 _NOME = re.compile(r"provnoc-\d{8}-\d{6}(-\d+)?\.zip")
 
@@ -136,10 +136,12 @@ def restaurar(arquivo: str | Path, url: str) -> dict[str, int]:
         raw = destino.raw_connection()
         try:
             cur = raw.cursor()
+            # um backup de uma versão anterior não tem as tabelas criadas depois dela
+            tabelas = [t for t in TABELAS if t in manifesto["tabelas"] and t != "alembic_version"]
+            # as migrações também gravam dados (ex.: o provedor da plataforma): o backup manda
+            cur.execute("TRUNCATE " + ", ".join(f'"{t}"' for t in tabelas) + " CASCADE")
             with zipfile.ZipFile(arquivo) as zf:
-                for tabela in TABELAS:
-                    if tabela == "alembic_version":
-                        continue                # já gravada pelas migrações
+                for tabela in tabelas:
                     with zf.open(f"{tabela}.copy") as f:
                         cur.execute(f'COPY "{tabela}" FROM STDIN', stream=f)
             # os contadores de id continuam de onde o banco original parou
@@ -219,7 +221,7 @@ def executar(engine: Engine, pasta: str | Path, manter: int, testar: bool = True
         audit("backup_falha", quem or "agendador", None, str(e)[:500], ip)
         from .notificacoes import enfileirar, link
         with engine.begin() as conn:
-            enfileirar(conn, "backup_falhou", "Backup do banco falhou",
+            enfileirar(conn, None, "backup_falhou", "Backup do banco falhou",
                        f"O backup feito por {quem or 'agendador'} falhou: {str(e)[:300]}" + link("backup"))
         raise
     audit("backup", quem or "agendador", arquivo.name,

@@ -101,7 +101,7 @@ def sem_canais(monkeypatch):
 
 def _avisar(tipo="teste", titulo="Título", texto="Texto"):
     with engine.begin() as conn:
-        notificacoes.enfileirar(conn, tipo, titulo, texto)
+        notificacoes.enfileirar(conn, None, tipo, titulo, texto)     # None: provedor da plataforma
         return conn.execute(text("SELECT max(id) FROM notificacoes")).scalar()
 
 
@@ -276,4 +276,4 @@ def test_teste_pela_api(autenticar, telegram):
 
 def test_teste_sem_canal_explica_o_que_falta(autenticar):
     r = client.post("/notificacoes/teste", headers=autenticar("gestor"))
-    assert r.status_code == 409 and ".env" in r.json()["detail"]
+    assert r.status_code == 409 and "chat do Telegram" in r.json()["detail"]

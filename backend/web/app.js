@@ -196,19 +196,25 @@ async function sair() {
 // telas que se atualizam sozinhas a cada 10 s (ver o setInterval no fim do arquivo)
 const SEM_ATUALIZACAO = ["usuarios", "importar", "conta"];
 
+// backup e Zabbix do .env são da plataforma inteira: só o provedor que a hospeda vê
+const daPlataforma = () => Boolean(state.user && state.user.provedor && state.user.provedor.plataforma);
+
 function shell(titulo, subtitulo, acoes, conteudo, ativo) {
   const operacao = [["dashboard", "Dashboard", "painel"], ["topologia", "Topologia", "rede"],
                     ["incidentes", "Incidentes", "alerta"]];
   const admin = [];
   if (["noc", "gestor"].includes(state.user.role)) {
     admin.push(["importar", "Importar topologia", "importar"], ["coletores", "Coleta e coletores", "pulso"],
-               ["notificacoes", "Notificações", "sino"], ["backup", "Backup", "banco"]);
+               ["notificacoes", "Notificações", "sino"]);
+    if (daPlataforma()) admin.push(["backup", "Backup", "banco"]);
   }
   if (state.user.role === "gestor") admin.push(["usuarios", "Usuários e perfis", "pessoas"]);
   const link = ([id, nome, ic]) => h("a", { href: "#/" + id, class: "nav" + (id === ativo ? " on" : ""),
     "aria-current": id === ativo ? "page" : false }, icone(ic), nome);
+  // o provedor de quem está logado: cada provedor só vê a própria rede
   const marca = () => h("a", { class: "marca", href: "#/dashboard" }, logo(),
-    h("span", {}, h("span", { class: "brand" }, "ProvNOC"), h("span", { class: "brand-sub" }, "Gestão de rede para provedores")));
+    h("span", {}, h("span", { class: "brand" }, "ProvNOC"),
+      h("span", { class: "brand-sub", title: "Provedor" }, state.user.provedor ? state.user.provedor.nome : "Gestão de rede para provedores")));
   const layout = h("div", { class: "layout" });
   const gaveta = aberta => {
     layout.classList.toggle("aberto", aberta);
@@ -1173,14 +1179,18 @@ async function telaNotificacoes() {
   const n = await api("/notificacoes");
   const algum = n.canais.telegram || n.canais.email;
   const info = linhas => h("dl", { class: "info" }, linhas.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
-  const sim = ok => chip(ok ? "Configurado" : "Não configurado", ok ? "ok" : "mute");
+  // sem o bot ou o servidor de e-mail da plataforma, o destino do provedor não basta
+  const sim = (ok, canal) => chip(ok ? "Configurado" : !n.plataforma[canal] ? "Indisponível na plataforma" : "Não configurado",
+                                  ok ? "ok" : "mute");
   const canais = h("div", { class: "card" },
     h("div", { class: "card-cab" }, h("h3", {}, icone("sino"), "Canais"),
       chip(algum ? "Avisos ligados" : "Avisos desligados", algum ? "ok" : "mute")),
     h("p", { class: "muted" }, "Avisos de chamado aberto e resolvido, coletor sem sinal e de volta, e backup que falhou."),
     info([
-      ["Telegram", sim(n.canais.telegram)],
-      ["E-mail", sim(n.canais.email)],
+      ["Telegram", h("span", { class: "chips" }, sim(n.canais.telegram, "telegram"),
+        n.destino.telegram_chat_id ? h("code", {}, n.destino.telegram_chat_id) : null)],
+      ["E-mail", h("span", { class: "chips" }, sim(n.canais.email, "email"),
+        n.destino.email_para ? h("span", {}, n.destino.email_para) : null)],
       ["Envio", n.envio_automatico ? "automático, pelo agendador, a cada ciclo"
         : "o agendador está desligado: os avisos esperam na fila (python -m app.cli avisos envia na hora)"],
       ["Na fila agora", String(n.pendentes)],
@@ -1196,7 +1206,8 @@ async function telaNotificacoes() {
         } catch (e) { toast(e.message); }
         await desenhar(true);
       }, algum ? "primary" : "", "enviar"),
-      algum ? null : h("span", { class: "muted" }, "Configure um canal no .env primeiro (veja abaixo).")) : null);
+      algum ? null : h("span", { class: "muted" }, "Informe o destino dos avisos primeiro (abaixo).")) : null);
+  const destino = gestor ? painelDestino(n) : null;
   const linhasTabela = n.recentes.map(a => h("tr", {},
     celula("Quando", h("span", { title: quando(a.criada_em) }, atras(a.criada_em))),
     celula("Tipo", chip(...(TIPO_AVISO[a.tipo] || [a.tipo, "mute"]))),
@@ -1213,14 +1224,57 @@ async function telaNotificacoes() {
       : vazio("sino", "Nenhum aviso ainda", "Os avisos aparecem aqui quando um chamado abre ou resolve, um coletor fica sem sinal ou um backup falha."));
   const como = h("div", { class: "card" }, h("h3", {}, icone("info"), "Como configurar"),
     h("ol", { class: "passos" },
-      h("li", {}, h("strong", {}, "Telegram: "), "no app, converse com o @BotFather, mande /newbot e copie o token. "
-        + "Ponha o bot no grupo do NOC (ou mande uma mensagem a ele) e descubra o chat id abrindo "
-        + "https://api.telegram.org/bot<token>/getUpdates. No .env: TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID."),
-      h("li", {}, h("strong", {}, "E-mail: "), "no .env, SMTP_HOST, SMTP_PORT (587 com STARTTLS ou 465), SMTP_USER, "
-        + "SMTP_PASSWORD, SMTP_FROM e NOTIFY_EMAIL_TO (um ou mais endereços, separados por vírgula)."),
-      h("li", {}, h("strong", {}, "Links: "), "com APP_URL (por exemplo, https://noc.seuprovedor.net.br), cada aviso traz o link da tela."),
-      h("li", {}, "Reinicie a API e use Enviar teste. O token e a senha ficam só no .env do servidor; nunca aparecem aqui nem no log.")));
-  return shell("Notificações", "Avisos ao NOC por Telegram e e-mail", [], [canais, historico, como], "notificacoes");
+      h("li", {}, h("strong", {}, "Telegram: "), "ponha o bot do ProvNOC no grupo do NOC (ou mande uma mensagem a ele) e "
+        + "descubra o número do chat (por exemplo, pelo @userinfobot ou pelo getUpdates do bot). Informe esse número acima."),
+      h("li", {}, h("strong", {}, "E-mail: "), "informe até 5 endereços, separados por vírgula."),
+      h("li", {}, "Use Enviar teste para conferir. Cada provedor recebe só os avisos da própria rede."),
+      daPlataforma()
+        ? h("li", {}, h("strong", {}, "Plataforma (.env): "), "o bot (TELEGRAM_BOT_TOKEN) e o servidor de e-mail (SMTP_HOST, SMTP_PORT, "
+          + "SMTP_USER, SMTP_PASSWORD, SMTP_FROM) servem a todos os provedores. Sem destino próprio, este provedor usa "
+          + "TELEGRAM_CHAT_ID e NOTIFY_EMAIL_TO. APP_URL põe o link da tela em cada aviso. O token e a senha nunca aparecem aqui nem no log.")
+        : h("li", {}, "O bot do Telegram e o servidor de e-mail são mantidos pela plataforma."
+          + (n.plataforma.telegram || n.plataforma.email ? "" : " No momento ela não oferece nenhum dos dois: fale com quem administra o ProvNOC."))));
+  return shell("Notificações", "Avisos ao NOC por Telegram e e-mail", [], [canais, destino, historico, como], "notificacoes");
+}
+
+// destino dos avisos deste provedor (gestor)
+function painelDestino(n) {
+  const d = n.destino;
+  const usaEnv = d.usa_env ? " Vazio: usa o do .env da plataforma." : " Vazio: sem aviso por este canal.";
+  if (!state.destino) {
+    return h("div", { class: "card" },
+      h("div", { class: "card-cab" }, h("h3", {}, icone("enviar"), "Destino dos avisos"),
+        botao("Alterar destino", () => { state.destino = true; desenhar(true); }, "", "chave")),
+      h("p", { class: "muted" }, "Para onde vão os avisos da sua rede: o chat do Telegram e os e-mails da equipe."),
+      h("dl", { class: "info" },
+        h("dt", {}, "Chat do Telegram"), h("dd", {}, d.telegram_chat_id ? h("code", {}, d.telegram_chat_id) : (d.usa_env ? "o do .env" : "—")),
+        h("dt", {}, "E-mails"), h("dd", {}, d.email_para || (d.usa_env ? "os do .env" : "—"))));
+  }
+  const chat = h("input", { id: "d-chat", name: "telegram_chat_id", maxlength: "64", autocomplete: "off", spellcheck: "false",
+                            value: d.telegram_chat_id || "", placeholder: "ex.: -1001234567890 ou @canal_do_noc",
+                            pattern: "-?[0-9]{1,20}|@[A-Za-z][A-Za-z0-9_]{4,31}",
+                            title: "O número do chat (pode começar com -) ou o @nome do canal" });
+  const emails = h("input", { id: "d-emails", name: "email_para", maxlength: "400", autocomplete: "off", spellcheck: "false",
+                              value: d.email_para || "", placeholder: "ex.: noc@seuprovedor.net.br, gestor@seuprovedor.net.br" });
+  const fechar = () => { state.destino = null; desenhar(true); };
+  return h("form", { class: "card form", onsubmit: async ev => {
+      ev.preventDefault();
+      const enviar = ev.target.querySelector("[type=submit]");
+      enviar.disabled = true;
+      enviar.classList.add("ocupado");
+      try {
+        await api("/notificacoes/destino", { method: "PUT", json: { telegram_chat_id: chat.value.trim(), email_para: emails.value.trim() } });
+        toast("Destino dos avisos salvo.", "ok");
+        fechar();
+      } catch (e) { toast(e.message); }
+      finally { enviar.disabled = false; enviar.classList.remove("ocupado"); }
+    } },
+    h("div", { class: "card-cab form-cab" }, h("h3", {}, icone("enviar"), "Destino dos avisos")),
+    h("label", { for: "d-chat" }, "Chat do Telegram", chat, h("span", { class: "dica" }, "O número do chat do grupo do NOC." + usaEnv)),
+    h("label", { for: "d-emails" }, "E-mails", emails, h("span", { class: "dica" }, "Até 5 endereços, separados por vírgula." + usaEnv)),
+    h("div", { class: "form-fim" },
+      botao("Cancelar", fechar, "ghost"),
+      h("button", { class: "btn primary", type: "submit" }, icone("ok"), "Salvar destino")));
 }
 
 // ---------- backup do banco ----------
@@ -1407,7 +1461,7 @@ function telaPorRota(nome, arg) {
     case "importar": return ["noc", "gestor"].includes(state.user.role) ? telaImportar() : telaDashboard();
     case "equipamento": return telaEquipamento(arg);
     case "coletores": return ["noc", "gestor"].includes(state.user.role) ? telaColetores() : telaDashboard();
-    case "backup": return ["noc", "gestor"].includes(state.user.role) ? telaBackup() : telaDashboard();
+    case "backup": return ["noc", "gestor"].includes(state.user.role) && daPlataforma() ? telaBackup() : telaDashboard();
     case "notificacoes": return ["noc", "gestor"].includes(state.user.role) ? telaNotificacoes() : telaDashboard();
     case "conta": return telaConta();
     default: return telaDashboard();
@@ -1436,6 +1490,7 @@ async function desenhar(silencioso = false) {
       if (nome !== "coletores") { state.tokenNovo = null; state.revogar = null; }   // o token não fica na memória
       if (nome !== "usuarios") { state.redefinir = null; state.remover2fa = null; }
       if (nome !== "conta") { state.config2fa = null; state.codigosRec = null; }   // segredo e códigos não ficam na memória
+      if (nome !== "notificacoes") state.destino = null;
       const tela = await telaPorRota(nome, arg);
       if (minha === sequencia) {
         raiz.replaceChildren(tela);
@@ -1454,7 +1509,7 @@ window.addEventListener("hashchange", () => desenhar());
 setInterval(() => {
   const digitando = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement && document.activeElement.tagName);
   const menuAberto = document.querySelector(".layout.aberto");
-  if (!state.user || document.hidden || digitando || menuAberto || state.tokenNovo || state.revogar
+  if (!state.user || document.hidden || digitando || menuAberto || state.tokenNovo || state.revogar || state.destino
       || location.hash.startsWith("#/usuarios") || location.hash.startsWith("#/importar")) return;
   desenhar(true);
 }, 10000);

@@ -19,17 +19,23 @@ class Usuario:
     username: str
     name: str
     role: str
+    provedor_id: int
+    provedor_nome: str = ""
+    plataforma: bool = False     # usuário do provedor que hospeda a plataforma
 
 
 def ip_de(request: Request) -> str | None:
     return request.client.host if request.client else None
 
 
-def audit(action, username=None, obj=None, detail=None, ip=None, conn=None):
-    sql = text("INSERT INTO audit_log (username, action, object, detail, ip) "
-               "VALUES (:u, :a, :o, :d, :ip)")
+def audit(action, username=None, obj=None, detail=None, ip=None, conn=None, provedor=None):
+    """Grava na auditoria. Sem `provedor`, o evento é do provedor do usuário (se o usuário existe);
+    eventos sem dono (usuário inexistente, sistema) ficam visíveis só para a plataforma."""
+    sql = text("INSERT INTO audit_log (username, action, object, detail, ip, provedor_id) "
+               "VALUES (:u, :a, :o, :d, :ip, coalesce(CAST(:p AS integer), "
+               "(SELECT provedor_id FROM users WHERE username = :u)))")
     params = {"u": username[:30] if username else None, "a": action,
-              "o": obj[:120] if obj else None, "d": detail, "ip": ip}
+              "o": obj[:120] if obj else None, "d": detail, "ip": ip, "p": provedor}
     if conn is not None:
         conn.execute(sql, params)
     else:
@@ -57,11 +63,20 @@ def usuario_atual(request: Request, token: str | None = Depends(oauth2)) -> Usua
         raise HTTPException(403, "Pedido sem o cabeçalho X-ProvNOC (proteção contra CSRF)")
     with engine.connect() as conn:
         u = conn.execute(
-            text("SELECT id, username, name, role, active, session_version FROM users WHERE username = :u"),
+            text("SELECT u.id, u.username, u.name, u.role, u.active, u.session_version, u.provedor_id, "
+                 "p.nome AS provedor_nome, p.plataforma, p.ativo AS provedor_ativo "
+                 "FROM users u JOIN provedores p ON p.id = u.provedor_id WHERE u.username = :u"),
             {"u": username}).one_or_none()
-    if u is None or not u.active or u.session_version != versao:
+    if u is None or not u.active or not u.provedor_ativo or u.session_version != versao:
         raise erro
-    return Usuario(u.id, u.username, u.name, u.role)
+    return Usuario(u.id, u.username, u.name, u.role, u.provedor_id, u.provedor_nome, u.plataforma)
+
+
+def so_plataforma(request: Request, user: Usuario) -> None:
+    """Recursos da plataforma inteira (backup, Zabbix do .env): só o provedor que a hospeda."""
+    if not user.plataforma:
+        audit("acesso_negado", user.username, request.url.path, "recurso da plataforma", ip_de(request))
+        raise HTTPException(403, "Recurso disponível só para o provedor que hospeda a plataforma")
 
 
 def exigir(*perfis: str):

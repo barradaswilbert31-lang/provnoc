@@ -3,6 +3,8 @@ from sqlalchemy.engine import Engine
 
 from .config import settings
 from .cycle import run_cycle
+from .provedores import principal
+from .repository import provedores_do_ciclo
 from .sondas import Pinger, SnmpGetter, amostra_snmp, ping, sondar  # noqa: F401 (ping e SnmpGetter são reexportados)
 
 
@@ -31,22 +33,23 @@ def inferir(alvos: list[dict], resultados: dict[str, bool]) -> dict[str, bool]:
     return obs
 
 
-def alvos(engine: Engine) -> list[dict]:
-    """Todos os equipamentos, com IP (vazio nas CTOs), interface SNMP e nome do pai."""
+def alvos(engine: Engine, provedor: int | None = None) -> list[dict]:
+    """Os equipamentos do provedor, com IP (vazio nas CTOs), interface SNMP e nome do pai."""
     with engine.connect() as conn:
         return [{"name": r.name, "ip": r.ip, "if_index": r.if_index, "parent": r.parent}
                 for r in conn.execute(text(
                     "SELECT d.name, host(d.ip) AS ip, d.snmp_if_index AS if_index, p.name AS parent "
-                    "FROM devices d LEFT JOIN devices p ON p.id = d.parent_id ORDER BY d.name"))]
+                    "FROM devices d LEFT JOIN devices p ON p.id = d.parent_id WHERE d.provedor_id = :p "
+                    "ORDER BY d.name"), {"p": provedor or principal(conn)})]
 
 
-def collect(engine: Engine, pinger: Pinger = ping, snmp_getter="auto", workers: int = 16):
-    """Sonda os equipamentos com IP por ICMP e SNMP. Devolve (observações, resultados diretos, amostras).
-
-    Um equipamento está no ar se respondeu a qualquer um dos dois.
+def collect(engine: Engine, pinger: Pinger = ping, snmp_getter="auto", workers: int = 16,
+            provedor: int | None = None):
+    """Sonda os equipamentos com IP de um provedor por ICMP e SNMP. Devolve (observações,
+    resultados diretos, amostras). Um equipamento está no ar se respondeu a qualquer um dos dois.
     """
     getter = snmp_padrao if snmp_getter == "auto" else snmp_getter
-    todos = alvos(engine)
+    todos = alvos(engine, provedor)
     com_ip = [a for a in todos if a["ip"]]
 
     resultados = sondar(com_ip, pinger, getter, workers)
@@ -56,7 +59,7 @@ def collect(engine: Engine, pinger: Pinger = ping, snmp_getter="auto", workers: 
 
 
 def aplicar(engine: Engine, diretos: dict[str, bool], amostras: dict[str, dict],
-            todos: list[dict] | None = None) -> list[str]:
+            todos: list[dict] | None = None, provedor: int | None = None) -> list[str]:
     """Aplica uma rodada de medições, venha do coletor local ou de um coletor remoto.
 
     As CTOs herdam a observação do pai, e uma rodada em que nada respondeu é descartada
@@ -66,11 +69,17 @@ def aplicar(engine: Engine, diretos: dict[str, bool], amostras: dict[str, dict],
         return ["Nenhum equipamento com IP para coletar. Em laboratório: python -m app.cli lab preparar"]
     if len(diretos) >= 2 and not any(diretos.values()):
         return ["Coleta suspeita: nenhum equipamento respondeu; ciclo descartado"]
-    obs = inferir(todos if todos is not None else alvos(engine), diretos)
-    return run_cycle(engine, obs, amostras)
+    provedor = provedor or principal(engine)
+    obs = inferir(todos if todos is not None else alvos(engine, provedor), diretos)
+    return run_cycle(engine, obs, amostras, provedor)
 
 
-def collect_cycle(engine: Engine, pinger: Pinger = ping, snmp_getter="auto") -> list[str]:
-    """Um ciclo com medições reais: coleta, aplica a histerese e sincroniza os incidentes."""
-    _, diretos, amostras = collect(engine, pinger, snmp_getter)
-    return aplicar(engine, diretos, amostras)
+def collect_cycle(engine: Engine, pinger: Pinger = ping, snmp_getter="auto",
+                  provedor: int | None = None) -> list[str]:
+    """Um ciclo com medições reais: coleta, aplica a histerese e sincroniza os incidentes.
+    Sem provedor, coleta cada provedor ativo, um de cada vez."""
+    resumo: list[str] = []
+    for p in provedores_do_ciclo(engine, provedor):
+        _, diretos, amostras = collect(engine, pinger, snmp_getter, provedor=p)
+        resumo += aplicar(engine, diretos, amostras, provedor=p)
+    return resumo

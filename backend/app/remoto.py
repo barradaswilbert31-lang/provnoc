@@ -16,6 +16,7 @@ from sqlalchemy.exc import IntegrityError
 
 from .collector import alvos, aplicar
 from .locks import trava
+from .provedores import principal
 
 NOME_COLETOR = re.compile(r"[a-z0-9][a-z0-9._-]{2,29}")
 PREFIXO = "pnc_"                          # facilita achar um token vazado em logs ou commits
@@ -39,6 +40,7 @@ class LoteForaDoTempo(ValueError):
 class Coletor:
     id: int
     name: str
+    provedor_id: int     # o coletor só mede e só atualiza os equipamentos do próprio provedor
 
 
 # ---------- formato do lote (seção 11.1 do documento técnico) ----------
@@ -72,16 +74,16 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def registrar(engine: Engine, nome: str) -> tuple[int, str]:
-    """Cria o coletor e devolve (id, token). O token só existe aqui: o banco guarda o hash."""
+def registrar(engine: Engine, nome: str, provedor: int | None = None) -> tuple[int, str]:
+    """Cria o coletor do provedor e devolve (id, token). O token só existe aqui: o banco guarda o hash."""
     if not NOME_COLETOR.fullmatch(nome):
         raise NomeInvalido("Nome inválido: use 3 a 30 caracteres entre a-z, 0-9, ponto, _ e -")
     token = PREFIXO + secrets.token_urlsafe(32)
     try:
         with engine.begin() as conn:
             cid = conn.execute(text(
-                "INSERT INTO collectors (name, token_hash) VALUES (:n, :h) RETURNING id"),
-                {"n": nome, "h": hash_token(token)}).scalar_one()
+                "INSERT INTO collectors (provedor_id, name, token_hash) VALUES (:p, :n, :h) RETURNING id"),
+                {"p": provedor or principal(conn), "n": nome, "h": hash_token(token)}).scalar_one()
     except IntegrityError:
         raise NomeRepetido("Já existe um coletor com esse nome")
     return cid, token
@@ -91,25 +93,29 @@ def autenticar(engine: Engine, token: str) -> Coletor | None:
     if not token.startswith(PREFIXO) or len(token) > 100:
         return None
     with engine.connect() as conn:
-        r = conn.execute(text("SELECT id, name FROM collectors WHERE token_hash = :h AND active"),
+        r = conn.execute(text("SELECT c.id, c.name, c.provedor_id FROM collectors c "
+                              "JOIN provedores p ON p.id = c.provedor_id "
+                              "WHERE c.token_hash = :h AND c.active AND p.ativo"),
                          {"h": hash_token(token)}).one_or_none()
-    return Coletor(r.id, r.name) if r else None
+    return Coletor(r.id, r.name, r.provedor_id) if r else None
 
 
-def revogar(engine: Engine, cid: int) -> str | None:
-    """Desativa o coletor (o token deixa de valer na hora). Devolve o nome, ou None se não existe."""
+def revogar(engine: Engine, cid: int, provedor: int | None = None) -> str | None:
+    """Desativa o coletor (o token deixa de valer na hora). Devolve o nome, ou None se não existe
+    (ou é de outro provedor)."""
     with engine.begin() as conn:
         return conn.execute(text(
             "UPDATE collectors SET active = false, revoked_at = coalesce(revoked_at, now()) "
-            "WHERE id = :i RETURNING name"), {"i": cid}).scalar_one_or_none()
+            "WHERE id = :i AND provedor_id = :p RETURNING name"),
+            {"i": cid, "p": provedor or principal(conn)}).scalar_one_or_none()
 
 
-def listar(engine: Engine) -> list[dict]:
+def listar(engine: Engine, provedor: int | None = None) -> list[dict]:
     agora = datetime.now(timezone.utc)
     with engine.connect() as conn:
         linhas = conn.execute(text(
             "SELECT id, name, active, created_at, revoked_at, last_seen_at, last_ip "
-            "FROM collectors ORDER BY name")).all()
+            "FROM collectors WHERE provedor_id = :p ORDER BY name"), {"p": provedor or principal(conn)}).all()
     saida = []
     for r in linhas:
         if not r.active:
@@ -127,11 +133,11 @@ def listar(engine: Engine) -> list[dict]:
 
 
 # ---------- configuração e lotes ----------
-def configuracao(engine: Engine, intervalo: int) -> dict:
-    """O que o coletor deve medir: só equipamentos com IP (CTOs são passivas)."""
+def configuracao(engine: Engine, intervalo: int, provedor: int | None = None) -> dict:
+    """O que o coletor deve medir: só equipamentos do provedor com IP (CTOs são passivas)."""
     return {"intervalo": intervalo,
             "alvos": [{"name": a["name"], "ip": a["ip"], "if_index": a["if_index"]}
-                      for a in alvos(engine) if a["ip"]]}
+                      for a in alvos(engine, provedor) if a["ip"]]}
 
 
 def _sinal(engine: Engine, coletor: Coletor, ip: str | None) -> None:
@@ -154,7 +160,7 @@ def receber(engine: Engine, coletor: Coletor, lote: Lote, ip: str | None) -> dic
     if not lote.items:
         return {"aplicado": False, "motivo": "sinal de vida", "ignorados": []}
 
-    todos = alvos(engine)
+    todos = alvos(engine, coletor.provedor_id)
     com_ip = {a["name"] for a in todos if a["ip"]}
     diretos: dict[str, bool] = {}
     amostras: dict[str, dict] = {}
@@ -172,5 +178,5 @@ def receber(engine: Engine, coletor: Coletor, lote: Lote, ip: str | None) -> dic
     with trava(engine, "ciclo") as consegui:
         if not consegui:
             return {"aplicado": False, "motivo": "outro ciclo em andamento", "ignorados": ignorados}
-        mudancas = aplicar(engine, diretos, amostras, todos)
+        mudancas = aplicar(engine, diretos, amostras, todos, coletor.provedor_id)
     return {"aplicado": True, "mudancas": mudancas, "ignorados": ignorados[:50]}
