@@ -62,6 +62,16 @@ class Settings(BaseSettings):
         validar_url(v)   # o token vai na URL: só HTTPS (http:// só para localhost, nos testes)
         return v.rstrip("/")
 
+    # o bot e o servidor de e-mail são da plataforma; o destino é de cada provedor
+    # (TELEGRAM_CHAT_ID e NOTIFY_EMAIL_TO são o destino do provedor da plataforma)
+    @property
+    def telegram_bot_configurado(self) -> bool:
+        return bool(self.telegram_bot_token and self.telegram_bot_token.get_secret_value())
+
+    @property
+    def smtp_configurado(self) -> bool:
+        return bool(self.smtp_host and self.smtp_from)
+
     @property
     def telegram_configurado(self) -> bool:
         return bool(self.telegram_bot_token and self.telegram_bot_token.get_secret_value() and self.telegram_chat_id)

@@ -40,8 +40,9 @@ def autenticar():
         username = username or f"teste_{perfil}"
         with engine.begin() as conn:
             conn.execute(text(
-                "INSERT INTO users (username, name, password_hash, role) "
-                "VALUES (:u, :n, :h, :r) ON CONFLICT (username) DO NOTHING"),
+                "INSERT INTO users (provedor_id, username, name, password_hash, role) "
+                "VALUES ((SELECT id FROM provedores WHERE plataforma), :u, :n, :h, :r) "
+                "ON CONFLICT (username) DO NOTHING"),
                 {"u": username, "n": f"Teste {perfil}", "h": _HASH, "r": perfil})
         return {"Authorization": f"Bearer {create_token(username)}"}
     yield _auth

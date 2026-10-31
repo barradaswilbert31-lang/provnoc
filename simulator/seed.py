@@ -1,4 +1,4 @@
-"""Carrega a rede simulada: 1 backbone, 2 POPs, 3 OLTs, 12 CTOs, 800 clientes."""
+"""Carrega a rede simulada no provedor da plataforma: 1 backbone, 2 POPs, 3 OLTs, 12 CTOs, 800 clientes."""
 import os
 import uuid
 from pathlib import Path
@@ -25,14 +25,14 @@ for i, (pai, cl) in enumerate(zip(pais_cto, CTO_CLIENTES), start=1):
     REDE.append((f"CTO-{i:02d}", "cto", pai, None, cl))
 
 INSERIR = text(
-    "INSERT INTO devices (id, parent_id, name, type, ip, clients) "
-    "VALUES (CAST(:id AS uuid), CAST(:parent AS uuid), :name, :type, "
-    "CAST(:ip AS inet), :clients)"
+    "INSERT INTO devices (id, provedor_id, parent_id, name, type, ip, clients) "
+    "VALUES (CAST(:id AS uuid), (SELECT id FROM provedores WHERE plataforma), CAST(:parent AS uuid), "
+    ":name, :type, CAST(:ip AS inet), :clients)"
 )
 
 IMPACTO = text("""
 WITH RECURSIVE sub AS (
-  SELECT id, clients FROM devices WHERE name = :nome
+  SELECT id, clients FROM devices WHERE name = :nome AND provedor_id = (SELECT id FROM provedores WHERE plataforma)
   UNION ALL
   SELECT d.id, d.clients FROM devices d JOIN sub s ON d.parent_id = s.id
 )
@@ -41,7 +41,14 @@ SELECT count(*), coalesce(sum(clients), 0) FROM sub
 
 ids = {}
 with engine.begin() as conn:
-    conn.execute(text("TRUNCATE devices CASCADE"))  # só dados simulados; apaga também incidentes, medições e alertas
+    # só a rede da plataforma; apaga também os incidentes, medições e alertas dela
+    plataforma = "(SELECT id FROM provedores WHERE plataforma)"
+    conn.execute(text(f"DELETE FROM alerts WHERE device_id IN (SELECT id FROM devices WHERE provedor_id = {plataforma})"))
+    conn.execute(text(f"DELETE FROM incident_events WHERE incident_id IN (SELECT id FROM incidents WHERE provedor_id = {plataforma})"))
+    conn.execute(text(f"UPDATE incidents SET merged_into_id = NULL WHERE provedor_id = {plataforma}"))
+    conn.execute(text(f"DELETE FROM incidents WHERE provedor_id = {plataforma}"))
+    conn.execute(text(f"UPDATE devices SET parent_id = NULL WHERE provedor_id = {plataforma}"))
+    conn.execute(text(f"DELETE FROM devices WHERE provedor_id = {plataforma}"))
     for nome, tipo, pai, ip, clientes in REDE:
         ids[nome] = str(uuid.uuid4())
         conn.execute(INSERIR, {

@@ -12,14 +12,14 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from .auth import COOKIE_SESSAO, Usuario, audit, exigir, ip_de, usuario_atual
+from .auth import COOKIE_SESSAO, Usuario, audit, exigir, ip_de, so_plataforma, usuario_atual
 from .config import settings
 from .correlation import descendants, fail, root_causes
 from .db import engine
 from .incidents import _evento, codigo, historico, listar, metricas, sync_incidents
 from .repository import load_rede, restore_all, save_status
 from .security import DUMMY_HASH, create_token, criar_desafio, hash_password, ler_desafio, verify_password
-from . import backup, notificacoes, totp
+from . import backup, notificacoes, provedores, totp
 import json
 from .cycle import DOWN_AFTER, inject_fault, repair_fault, run_cycle, streaks
 from .topology_import import (DesfazerRecusado, ImportacaoInexistente, ImportacaoInvalida,
@@ -150,12 +150,12 @@ class Importacao(BaseModel):
     origem: Literal["csv", "zabbix"] = "csv"   # só para a auditoria
 
 
-def _lista() -> list[dict]:
+def _lista(provedor: int) -> list[dict]:
     return [
         {"id": r.id, "code": codigo(r.id), "root": r.root, "status": r.status,
          "priority": r.priority, "clients": r.clients,
          "suppressed_count": r.suppressed_count, "assigned_to": r.assigned_to}
-        for r in listar(engine)
+        for r in listar(engine, provedor)
     ]
 
 
@@ -219,8 +219,9 @@ def login(request: Request, response: Response, form: OAuth2PasswordRequestForm 
     _limite_por_ip(ip, form.username)
     with engine.begin() as conn:
         u = conn.execute(text(
-            "SELECT id, username, name, role, password_hash, active, failed_attempts, "
-            "locked_until, session_version, totp_ativo FROM users WHERE username = :u FOR UPDATE"),
+            "SELECT u.id, u.username, u.name, u.role, u.password_hash, u.failed_attempts, u.locked_until, "
+            "u.session_version, u.totp_ativo, u.active AND p.ativo AS active "
+            "FROM users u JOIN provedores p ON p.id = u.provedor_id WHERE u.username = :u FOR UPDATE OF u"),
             {"u": form.username}).one_or_none()
         ok = verify_password(form.password, u.password_hash if u else DUMMY_HASH)
         bloqueado = bool(u and u.locked_until and u.locked_until > agora)
@@ -276,7 +277,8 @@ def logout(request: Request, response: Response, user: Usuario = Depends(usuario
 def me(user: Usuario = Depends(usuario_atual)):
     with engine.connect() as conn:
         ativo = conn.execute(text("SELECT totp_ativo FROM users WHERE id = :i"), {"i": user.id}).scalar()
-    return {"id": user.id, "username": user.username, "name": user.name, "role": user.role, "totp_ativo": ativo}
+    return {"id": user.id, "username": user.username, "name": user.name, "role": user.role, "totp_ativo": ativo,
+            "provedor": {"id": user.provedor_id, "nome": user.provedor_nome, "plataforma": user.plataforma}}
 
 
 def _cookie_sessao(request: Request, response: Response, token: str) -> None:
@@ -338,7 +340,7 @@ class Desativa2FA(BaseModel):
     codigo: str = Field(min_length=6, max_length=20)
 
 
-_COLUNAS_2FA = ("id, password_hash, failed_attempts, locked_until, session_version, active, "
+_COLUNAS_2FA = ("users.id, password_hash, failed_attempts, locked_until, session_version, active, "
                 "totp_segredo, totp_ativo, totp_ultimo_passo, totp_recuperacao")
 _LIMPA_2FA = ("totp_segredo = NULL, totp_ativo = false, totp_ultimo_passo = NULL, totp_recuperacao = NULL")
 
@@ -372,9 +374,10 @@ def login_2fa(body: Desafio2FA, request: Request, response: Response):
     username, versao = lido
     erro = resposta = None
     with engine.begin() as conn:
-        u = conn.execute(text(f"SELECT username, name, role, {_COLUNAS_2FA} FROM users "
-                              "WHERE username = :u FOR UPDATE"), {"u": username}).one_or_none()
-        if u is None or not u.active or u.session_version != versao or not u.totp_ativo:
+        u = conn.execute(text(f"SELECT username, name, role, p.ativo AS provedor_ativo, {_COLUNAS_2FA} FROM users "
+                              "JOIN provedores p ON p.id = users.provedor_id "
+                              "WHERE username = :u FOR UPDATE OF users"), {"u": username}).one_or_none()
+        if u is None or not u.active or not u.provedor_ativo or u.session_version != versao or not u.totp_ativo:
             erro = expirou
         elif _bloqueada(u):
             erro = MUITAS_TENTATIVAS
@@ -481,22 +484,22 @@ def desativar_2fa(body: Desativa2FA, request: Request, user: Usuario = Depends(u
 
 
 # ---------- topologia e incidentes ----------
-def _ultimas_medicoes() -> dict[str, dict]:
+def _ultimas_medicoes(provedor: int) -> dict[str, dict]:
     with engine.connect() as conn:
         rows = conn.execute(text(
             "SELECT DISTINCT ON (m.device_id) d.name, m.rtt_ms, m.uptime_s, m.if_status "
-            "FROM measurements m JOIN devices d ON d.id = m.device_id "
-            "ORDER BY m.device_id, m.at DESC, m.id DESC")).all()
+            "FROM measurements m JOIN devices d ON d.id = m.device_id WHERE d.provedor_id = :p "
+            "ORDER BY m.device_id, m.at DESC, m.id DESC"), {"p": provedor}).all()
     return {r.name: {"rtt_ms": float(r.rtt_ms) if r.rtt_ms is not None else None,
                      "uptime_s": r.uptime_s, "if_status": r.if_status} for r in rows}
 
 
 @app.get("/topology")
 def topology(user: Usuario = Depends(usuario_atual)):
-    rede = load_rede(engine)
+    rede = load_rede(engine, user.provedor_id)
     raizes = set(root_causes(rede))
-    falhas = streaks(engine)
-    ultimas = _ultimas_medicoes()
+    falhas = streaks(engine, user.provedor_id)
+    ultimas = _ultimas_medicoes(user.provedor_id)
     vazio = {"rtt_ms": None, "uptime_s": None, "if_status": None}
     resposta = []
     for n in sorted(rede.values(), key=lambda x: x.name):
@@ -516,12 +519,13 @@ def topology(user: Usuario = Depends(usuario_atual)):
 def medicoes_do_equipamento(nome: str, limit: int = Query(60, ge=1, le=500),
                             user: Usuario = Depends(usuario_atual)):
     with engine.connect() as conn:
-        if conn.execute(text("SELECT 1 FROM devices WHERE name = :n"), {"n": nome}).first() is None:
+        did = conn.execute(text("SELECT id FROM devices WHERE provedor_id = :p AND name = :n"),
+                           {"n": nome, "p": user.provedor_id}).scalar()
+        if did is None:
             raise HTTPException(404, "Equipamento não encontrado")
         linhas = conn.execute(text(
             "SELECT at, ok, rtt_ms, uptime_s, if_status FROM measurements "
-            "WHERE device_id = (SELECT id FROM devices WHERE name = :n) "
-            "ORDER BY at DESC, id DESC LIMIT :lim"), {"n": nome, "lim": limit}).all()
+            "WHERE device_id = :d ORDER BY at DESC, id DESC LIMIT :lim"), {"d": did, "lim": limit}).all()
     return [{"at": r.at, "ok": r.ok, "rtt_ms": float(r.rtt_ms) if r.rtt_ms is not None else None,
              "uptime_s": r.uptime_s, "if_status": r.if_status} for r in reversed(linhas)]
 
@@ -530,26 +534,24 @@ def medicoes_do_equipamento(nome: str, limit: int = Query(60, ge=1, le=500),
 def detalhe_equipamento(nome: str, user: Usuario = Depends(usuario_atual)):
     with engine.connect() as conn:
         d = conn.execute(text(
-            "SELECT d.name, d.type, host(d.ip) AS ip, d.status, d.status_since, d.clients, "
+            "SELECT d.id, d.name, d.type, host(d.ip) AS ip, d.status, d.status_since, d.clients, "
             "d.snmp_if_index, d.fail_streak, p.name AS parent "
-            "FROM devices d LEFT JOIN devices p ON p.id = d.parent_id WHERE d.name = :n"),
-            {"n": nome}).one_or_none()
+            "FROM devices d LEFT JOIN devices p ON p.id = d.parent_id WHERE d.provedor_id = :p AND d.name = :n"),
+            {"n": nome, "p": user.provedor_id}).one_or_none()
         if d is None:
             raise HTTPException(404, "Equipamento não encontrado")
         filhos = conn.execute(text(
             "SELECT c.name, c.type, c.status, c.clients FROM devices c "
-            "WHERE c.parent_id = (SELECT id FROM devices WHERE name = :n) ORDER BY c.name"),
-            {"n": nome}).all()
+            "WHERE c.parent_id = :d ORDER BY c.name"), {"d": d.id}).all()
         inc = conn.execute(text(
             "SELECT i.id, i.status, i.priority, i.assigned_to FROM incidents i "
-            "WHERE i.root_device_id = (SELECT id FROM devices WHERE name = :n) "
+            "WHERE i.root_device_id = :d "
             "AND i.status IN ('open','in_progress','waiting') ORDER BY i.id DESC LIMIT 1"),
-            {"n": nome}).one_or_none()
+            {"d": d.id}).one_or_none()
         ultima = conn.execute(text(
             "SELECT rtt_ms, uptime_s, if_status FROM measurements "
-            "WHERE device_id = (SELECT id FROM devices WHERE name = :n) "
-            "ORDER BY at DESC, id DESC LIMIT 1"), {"n": nome}).one_or_none()
-    rede = load_rede(engine)
+            "WHERE device_id = :d ORDER BY at DESC, id DESC LIMIT 1"), {"d": d.id}).one_or_none()
+    rede = load_rede(engine, user.provedor_id)
     total = sum(rede[x].clients for x in [nome] + descendants(rede, nome))
     incidente = None
     if inc is not None and _visivel(user, inc.assigned_to):
@@ -571,25 +573,25 @@ def detalhe_equipamento(nome: str, user: Usuario = Depends(usuario_atual)):
 
 @app.get("/metrics/correlation")
 def metricas_correlacao(user: Usuario = Depends(exigir("noc", "gestor"))):
-    return metricas(engine)
+    return metricas(engine, user.provedor_id)
 
 
 @app.get("/incidents")
 def incidents(status: str | None = None, user: Usuario = Depends(usuario_atual)):
-    return [i for i in _lista()
+    return [i for i in _lista(user.provedor_id)
             if (status is None or i["status"] == status) and _visivel(user, i["assigned_to"])]
 
 
-def _detalhe(incident_id: int) -> dict:
+def _detalhe(incident_id: int, provedor: int) -> dict:
     with engine.connect() as conn:
         inc = conn.execute(text(
             "SELECT i.id, i.status, i.priority, i.clients, i.assigned_to, i.opened_at, "
             "i.resolved_at, i.merged_into_id, d.name AS root "
-            "FROM incidents i JOIN devices d ON d.id = i.root_device_id WHERE i.id = :i"),
-            {"i": incident_id}).one_or_none()
+            "FROM incidents i JOIN devices d ON d.id = i.root_device_id WHERE i.id = :i AND i.provedor_id = :p"),
+            {"i": incident_id, "p": provedor}).one_or_none()
     if inc is None:
         raise HTTPException(404, "Incidente não encontrado")
-    rede = load_rede(engine)
+    rede = load_rede(engine, provedor)
     raiz = rede[inc.root]
     abaixo = descendants(rede, inc.root) if inc.status in ATIVOS else []
     return {
@@ -609,7 +611,7 @@ def _detalhe(incident_id: int) -> dict:
 
 @app.get("/incidents/{incident_id}")
 def incident_detail(incident_id: int, user: Usuario = Depends(usuario_atual)):
-    d = _detalhe(incident_id)
+    d = _detalhe(incident_id, user.provedor_id)
     if not _visivel(user, d["assigned_to"]):
         raise HTTPException(404, "Incidente não encontrado")
     return d
@@ -628,9 +630,9 @@ def update_incident(incident_id: int, body: Alteracao, request: Request,
     try:
         with engine.begin() as conn:
             inc = conn.execute(text(
-                "SELECT i.id, i.status, i.assigned_to, d.name AS root FROM incidents i "
-                "JOIN devices d ON d.id = i.root_device_id WHERE i.id = :i FOR UPDATE OF i"),
-                {"i": incident_id}).one_or_none()
+                "SELECT i.id, i.status, i.assigned_to, d.status AS root_status, d.name AS root FROM incidents i "
+                "JOIN devices d ON d.id = i.root_device_id WHERE i.id = :i AND i.provedor_id = :p FOR UPDATE OF i"),
+                {"i": incident_id, "p": user.provedor_id}).one_or_none()
             if inc is None or not _visivel(user, inc.assigned_to):
                 raise HTTPException(404, "Incidente não encontrado")
 
@@ -638,9 +640,7 @@ def update_incident(incident_id: int, body: Alteracao, request: Request,
                 if body.status not in TRANSICOES.get(inc.status, set()):
                     raise HTTPException(409, f"Transição {inc.status} → {body.status} não permitida")
                 if body.status == "resolved":
-                    estado = conn.execute(text("SELECT status FROM devices WHERE name = :n"),
-                                          {"n": inc.root}).scalar_one()
-                    if estado == "down":
+                    if inc.root_status == "down":
                         raise HTTPException(409, f"{inc.root} ainda está fora do ar")
                 if body.status == "resolved":
                     extra = ", resolved_at = now()"
@@ -663,7 +663,7 @@ def update_incident(incident_id: int, body: Alteracao, request: Request,
                       body.assigned_to, ip, conn)
     except IntegrityError:
         raise HTTPException(409, "Já existe incidente ativo para esta causa raiz")
-    return _detalhe(incident_id)
+    return _detalhe(incident_id, user.provedor_id)
 
 
 # ---------- usuários e auditoria (gestor) ----------
@@ -672,7 +672,7 @@ def listar_usuarios(user: Usuario = Depends(exigir("gestor"))):
     with engine.connect() as conn:
         rows = conn.execute(text(
             "SELECT id, username, name, role, active, last_login_at, created_at, totp_ativo "
-            "FROM users ORDER BY id")).all()
+            "FROM users WHERE provedor_id = :p ORDER BY id"), {"p": user.provedor_id}).all()
     return [dict(r._mapping) for r in rows]
 
 
@@ -683,9 +683,9 @@ def criar_usuario(body: NovoUsuario, request: Request,
     try:
         with engine.begin() as conn:
             novo = conn.execute(text(
-                "INSERT INTO users (username, name, password_hash, role) "
-                "VALUES (:u, :n, :h, :r) RETURNING id"),
-                {"u": body.username, "n": body.name,
+                "INSERT INTO users (provedor_id, username, name, password_hash, role) "
+                "VALUES (:p, :u, :n, :h, :r) RETURNING id"),
+                {"p": user.provedor_id, "u": body.username, "n": body.name,
                  "h": hash_password(body.password), "r": body.role}).scalar_one()
             audit("usuario_criado", user.username, body.username, body.role,
                   ip_de(request), conn)
@@ -703,8 +703,8 @@ def editar_usuario(user_id: int, body: EditaUsuario, request: Request,
         raise HTTPException(409, "Você não pode desativar nem rebaixar a própria conta")
     with engine.begin() as conn:
         alvo = conn.execute(text(
-            "SELECT username, role, active FROM users WHERE id = :i FOR UPDATE"),
-            {"i": user_id}).one_or_none()
+            "SELECT username, role, active FROM users WHERE id = :i AND provedor_id = :p FOR UPDATE"),
+            {"i": user_id, "p": user.provedor_id}).one_or_none()
         if alvo is None:
             raise HTTPException(404, "Usuário não encontrado")
         role = body.role or alvo.role
@@ -724,8 +724,8 @@ def redefinir_senha(user_id: int, body: RedefineSenha, request: Request,
     if user_id == user.id:
         raise HTTPException(409, "Para a sua própria senha, use Minha conta (exige a senha atual)")
     with engine.begin() as conn:
-        alvo = conn.execute(text("SELECT username FROM users WHERE id = :i FOR UPDATE"),
-                            {"i": user_id}).one_or_none()
+        alvo = conn.execute(text("SELECT username FROM users WHERE id = :i AND provedor_id = :p FOR UPDATE"),
+                            {"i": user_id, "p": user.provedor_id}).one_or_none()
         if alvo is None:
             raise HTTPException(404, "Usuário não encontrado")
         _validar_senha_nova(body.senha_nova, alvo.username)
@@ -745,8 +745,8 @@ def remover_2fa(user_id: int, request: Request, user: Usuario = Depends(exigir("
     if user_id == user.id:
         raise HTTPException(409, "Para a sua própria conta, use Minha conta (exige a senha e um código)")
     with engine.begin() as conn:
-        alvo = conn.execute(text("SELECT username, totp_ativo FROM users WHERE id = :i FOR UPDATE"),
-                            {"i": user_id}).one_or_none()
+        alvo = conn.execute(text("SELECT username, totp_ativo FROM users WHERE id = :i AND provedor_id = :p "
+                                 "FOR UPDATE"), {"i": user_id, "p": user.provedor_id}).one_or_none()
         if alvo is None:
             raise HTTPException(404, "Usuário não encontrado")
         if not alvo.totp_ativo:
@@ -761,9 +761,11 @@ def remover_2fa(user_id: int, request: Request, user: Usuario = Depends(exigir("
 def auditoria(limit: int = Query(100, ge=1, le=500),
               user: Usuario = Depends(exigir("gestor"))):
     with engine.connect() as conn:
+        # eventos sem provedor (usuário inexistente, sistema, coletor negado) são da plataforma
         rows = conn.execute(text(
             "SELECT at, username, action, object, detail, ip FROM audit_log "
-            "ORDER BY id DESC LIMIT :n"), {"n": limit}).all()
+            "WHERE provedor_id = :p OR (:plataforma AND provedor_id IS NULL) "
+            "ORDER BY id DESC LIMIT :n"), {"n": limit, "p": user.provedor_id, "plataforma": user.plataforma}).all()
     return [dict(r._mapping) for r in rows]
 
 
@@ -771,28 +773,28 @@ def auditoria(limit: int = Query(100, ge=1, le=500),
 @app.post("/simulate/queda/{nome}")
 def simular_queda(nome: str, request: Request, user: Usuario = Depends(exigir("noc"))):
     _exigir_simulacao()
-    rede = load_rede(engine)
+    rede = load_rede(engine, user.provedor_id)
     if nome not in rede:
         raise HTTPException(404, f"Equipamento '{nome}' não existe")
     fail(rede, nome)
-    save_status(engine, rede)
+    save_status(engine, rede, user.provedor_id)
     audit("simulacao", user.username, nome, "queda", ip_de(request))
-    return {"resumo": sync_incidents(engine), "incidentes": _lista()}
+    return {"resumo": sync_incidents(engine, user.provedor_id), "incidentes": _lista(user.provedor_id)}
 
 
 @app.post("/simulate/restaurar")
 def simular_restauracao(request: Request, user: Usuario = Depends(exigir("noc"))):
     _exigir_simulacao()
-    restore_all(engine)
+    restore_all(engine, user.provedor_id)
     audit("simulacao", user.username, None, "restaurar", ip_de(request))
-    return {"resumo": sync_incidents(engine), "incidentes": _lista()}
+    return {"resumo": sync_incidents(engine, user.provedor_id), "incidentes": _lista(user.provedor_id)}
 
 
 @app.post("/simulate/falha/{nome}")
 def injetar_falha(nome: str, request: Request, user: Usuario = Depends(exigir("noc"))):
     _exigir_simulacao()
     try:
-        n = inject_fault(engine, nome)
+        n = inject_fault(engine, nome, user.provedor_id)
     except KeyError:
         raise HTTPException(404, f"Equipamento '{nome}' não existe")
     audit("simulacao", user.username, nome, "falha injetada", ip_de(request))
@@ -803,7 +805,7 @@ def injetar_falha(nome: str, request: Request, user: Usuario = Depends(exigir("n
 def reparar_falha(nome: str, request: Request, user: Usuario = Depends(exigir("noc"))):
     _exigir_simulacao()
     try:
-        n = repair_fault(engine, nome)
+        n = repair_fault(engine, nome, user.provedor_id)
     except KeyError:
         raise HTTPException(404, f"Equipamento '{nome}' não existe")
     audit("simulacao", user.username, nome, "falha reparada", ip_de(request))
@@ -816,22 +818,22 @@ def avancar_ciclo(request: Request, n: int = Query(1, ge=1, le=10),
     _exigir_simulacao()
     resumo: list[str] = []
     for _ in range(n):
-        resumo += run_cycle(engine)
+        resumo += run_cycle(engine, provedor=user.provedor_id)
     audit("simulacao", user.username, None, f"{n} ciclo(s)", ip_de(request))
-    return {"resumo": resumo, "incidentes": _lista()}
+    return {"resumo": resumo, "incidentes": _lista(user.provedor_id)}
 
 
     # ---------- importação de topologia (NOC e gestor) ----------
 @app.post("/topology/import/preview")
 def previa_importacao(body: Importacao, user: Usuario = Depends(exigir("noc", "gestor"))):
-    return previa(engine, body.conteudo)
+    return previa(engine, body.conteudo, user.provedor_id)
 
 
 @app.post("/topology/import")
 def importar_topologia(body: Importacao, request: Request,
                        user: Usuario = Depends(exigir("noc", "gestor"))):
     try:
-        resumo = importar(engine, body.conteudo, user.username)
+        resumo = importar(engine, body.conteudo, user.username, user.provedor_id)
     except ImportacaoInvalida:
         raise HTTPException(422, "O arquivo tem erros. Analise de novo e corrija antes de confirmar.")
     audit("topologia_importada", user.username, f"importação #{resumo['importacao'] or '-'}",
@@ -841,12 +843,16 @@ def importar_topologia(body: Importacao, request: Request,
 
 @app.get("/topology/import/zabbix")
 def zabbix_disponivel(user: Usuario = Depends(exigir("noc", "gestor"))):
+    # o Zabbix do .env é da plataforma: os outros provedores importam por CSV
+    if not user.plataforma:
+        return {"configurado": False, "grupo": None, "so_plataforma": True}
     return {"configurado": settings.zabbix_configurado, "grupo": settings.zabbix_group}
 
 
 @app.post("/topology/import/zabbix/preview")
 def previa_do_zabbix(request: Request, user: Usuario = Depends(exigir("noc", "gestor"))):
     """Lê os hosts do Zabbix, monta o CSV e analisa, sem gravar. A gravação usa /topology/import."""
+    so_plataforma(request, user)
     if not settings.zabbix_configurado:
         raise HTTPException(503, "Zabbix não configurado: defina ZABBIX_URL e ZABBIX_TOKEN no .env")
     try:
@@ -854,24 +860,24 @@ def previa_do_zabbix(request: Request, user: Usuario = Depends(exigir("noc", "ge
                                        settings.zabbix_ca_file)
         hosts = cliente.hosts(settings.zabbix_group)
         with engine.connect() as conn:
-            conteudo, ignorados = zabbix.para_csv(hosts, carregar_existentes(conn))
+            conteudo, ignorados = zabbix.para_csv(hosts, carregar_existentes(conn, user.provedor_id))
     except (zabbix.ZabbixErro, ValueError, OSError) as e:
         audit("zabbix_falhou", user.username, "zabbix", str(e)[:200], ip_de(request))
         raise HTTPException(502, f"Não foi possível ler o Zabbix: {e}")
     return {"conteudo": conteudo, "ignorados": ignorados, "hosts": len(hosts),
-            "previa": previa(engine, conteudo)}
+            "previa": previa(engine, conteudo, user.provedor_id)}
 
 
 @app.get("/topology/imports")
 def historico_de_importacoes(user: Usuario = Depends(exigir("noc", "gestor"))):
-    return listar_importacoes(engine)
+    return listar_importacoes(engine, user.provedor_id)
 
 
 @app.post("/topology/imports/{importacao}/desfazer")
 def desfazer_importacao(importacao: int, request: Request,
                         user: Usuario = Depends(exigir("noc", "gestor"))):
     try:
-        r = desfazer(engine, importacao, user.username)
+        r = desfazer(engine, importacao, user.username, user.provedor_id)
     except ImportacaoInexistente:
         raise HTTPException(404, "Importação não encontrada")
     except DesfazerRecusado as e:
@@ -885,41 +891,68 @@ def desfazer_importacao(importacao: int, request: Request,
 def estado_do_agendador(user: Usuario = Depends(exigir("noc", "gestor"))):
     if agendador is None:
         return {"ativo": False, "modo": None, "motivo": "coleta automática desligada"}
-    return agendador.estado()
+    estado = agendador.estado()
+    if not user.plataforma:
+        # o resultado do último ciclo cita equipamentos de todos os provedores
+        estado.update(ultimo_resultado=[], ultimo_erro=None)
+    return estado
 
 
 # ---------- notificações ----------
 @app.get("/notificacoes")
 def listar_notificacoes(user: Usuario = Depends(exigir("noc", "gestor"))):
     """Canais configurados e os avisos mais recentes, com o resultado do envio (NOC e gestor)."""
-    return {"envio_automatico": agendador is not None, **notificacoes.resumo(engine)}
+    return {"envio_automatico": agendador is not None, **notificacoes.resumo(engine, user.provedor_id)}
 
 
 @app.post("/notificacoes/teste")
 def testar_notificacoes(request: Request, user: Usuario = Depends(exigir("gestor"))):
-    """Manda uma mensagem de teste agora por todos os canais configurados (gestor)."""
-    if not notificacoes.canais_configurados():
-        raise HTTPException(409, "Nenhum canal configurado: preencha Telegram ou e-mail no .env da plataforma")
+    """Manda uma mensagem de teste agora por todos os canais do provedor (gestor)."""
+    prov = provedores.obter(engine, user.provedor_id)
+    if not notificacoes.canais_configurados(prov):
+        raise HTTPException(409, "Nenhum canal configurado: informe o chat do Telegram ou os e-mails do provedor")
     titulo = "Teste do ProvNOC"
     texto = (f"Mensagem de teste enviada por {user.username}. Se chegou, os avisos de chamados e de "
              "coletores vão chegar por aqui." + notificacoes.link("notificacoes"))
-    resultado = notificacoes.enviar_agora(titulo, texto)
+    resultado = notificacoes.enviar_agora(titulo, texto, prov)
     erros = {c: r for c, r in resultado.items() if r != "ok"}
     with engine.begin() as conn:
         conn.execute(text(
-            "INSERT INTO notificacoes (tipo, titulo, texto, estado, tentativas, canais, enviada_em, ultimo_erro) "
-            "VALUES ('teste', :ti, :tx, :e, 1, CAST(:c AS jsonb), CASE WHEN :e = 'enviada' THEN now() END, :u)"),
-            {"ti": titulo, "tx": texto, "e": "falhou" if erros else "enviada", "c": json.dumps(resultado),
+            "INSERT INTO notificacoes (provedor_id, tipo, titulo, texto, estado, tentativas, canais, enviada_em, "
+            "ultimo_erro) VALUES (:p, 'teste', :ti, :tx, :e, 1, CAST(:c AS jsonb), "
+            "CASE WHEN :e = 'enviada' THEN now() END, :u)"),
+            {"p": user.provedor_id, "ti": titulo, "tx": texto, "e": "falhou" if erros else "enviada", "c": json.dumps(resultado),
              "u": "; ".join(f"{c}: {r}" for c, r in erros.items()) or None})
         audit("notificacao_teste", user.username, None, json.dumps(resultado, ensure_ascii=False)[:500],
               ip_de(request), conn)
     return {"resultado": resultado}
 
 
+class DestinoAvisos(BaseModel):
+    telegram_chat_id: str | None = Field(None, max_length=64)
+    email_para: str | None = Field(None, max_length=400)
+
+
+@app.put("/notificacoes/destino")
+def definir_destino(body: DestinoAvisos, request: Request, user: Usuario = Depends(exigir("gestor"))):
+    """Para onde vão os avisos deste provedor (gestor). O bot e o servidor de e-mail são da plataforma."""
+    try:
+        chat, emails = provedores.validar_destino(body.telegram_chat_id, body.email_para)
+    except provedores.ProvedorInvalido as e:
+        raise HTTPException(422, str(e))
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE provedores SET telegram_chat_id = :c, email_para = :e WHERE id = :p"),
+                     {"c": chat, "e": emails, "p": user.provedor_id})
+        audit("avisos_destino", user.username, None,
+              f"telegram: {chat or '-'}; e-mail: {emails or '-'}", ip_de(request), conn)
+    return {"telegram_chat_id": chat, "email_para": emails}
+
+
 # ---------- backup do banco ----------
 @app.get("/backups")
-def estado_dos_backups(user: Usuario = Depends(exigir("noc", "gestor"))):
-    """Último backup, quantos estão guardados e a configuração (NOC e gestor)."""
+def estado_dos_backups(request: Request, user: Usuario = Depends(exigir("noc", "gestor"))):
+    """Último backup, quantos estão guardados e a configuração (NOC e gestor da plataforma)."""
+    so_plataforma(request, user)
     return {"automatico": bool(settings.backup_enabled and agendador is not None),
             "intervalo_horas": settings.backup_interval_hours, "manter": settings.backup_keep,
             "testa_restauracao": settings.backup_test_restore,
@@ -928,7 +961,8 @@ def estado_dos_backups(user: Usuario = Depends(exigir("noc", "gestor"))):
 
 @app.post("/backups")
 def fazer_backup(request: Request, user: Usuario = Depends(exigir("gestor"))):
-    """Backup agora, com o teste de restauração se estiver ligado (gestor). Leva alguns segundos."""
+    """Backup agora, com o teste de restauração se estiver ligado (gestor da plataforma). Leva alguns segundos."""
+    so_plataforma(request, user)
     try:
         info = backup.executar(engine, settings.backup_dir, settings.backup_keep,
                                settings.backup_test_restore, quem=user.username, ip=ip_de(request))
@@ -949,7 +983,7 @@ _bearer = HTTPBearer(auto_error=False)
 
 def coletor_atual(request: Request,
                   cred: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> remoto.Coletor:
-    coletor = remoto.autenticar(engine, cred.credentials) if cred else None
+    coletor = remoto.autenticar(engine, cred.credentials) if cred else None   # já sabe o provedor
     if coletor is None:
         audit("coletor_negado", None, request.url.path, "token ausente, inválido ou revogado",
               ip_de(request))
@@ -961,7 +995,7 @@ def coletor_atual(request: Request,
 def registrar_coletor(body: NovoColetor, request: Request,
                       user: Usuario = Depends(exigir("gestor"))):
     try:
-        cid, token = remoto.registrar(engine, body.nome)
+        cid, token = remoto.registrar(engine, body.nome, user.provedor_id)
     except remoto.NomeInvalido as e:
         raise HTTPException(422, str(e))
     except remoto.NomeRepetido as e:
@@ -973,12 +1007,12 @@ def registrar_coletor(body: NovoColetor, request: Request,
 
 @app.get("/collectors")
 def listar_coletores(user: Usuario = Depends(exigir("noc", "gestor"))):
-    return remoto.listar(engine)
+    return remoto.listar(engine, user.provedor_id)
 
 
 @app.post("/collectors/{cid}/revogar")
 def revogar_coletor(cid: int, request: Request, user: Usuario = Depends(exigir("gestor"))):
-    nome = remoto.revogar(engine, cid)
+    nome = remoto.revogar(engine, cid, user.provedor_id)
     if nome is None:
         raise HTTPException(404, "Coletor não encontrado")
     audit("coletor_revogado", user.username, nome, None, ip_de(request))
@@ -987,7 +1021,7 @@ def revogar_coletor(cid: int, request: Request, user: Usuario = Depends(exigir("
 
 @app.get("/collectors/config")
 def configuracao_do_coletor(coletor: remoto.Coletor = Depends(coletor_atual)):
-    return remoto.configuracao(engine, settings.scheduler_interval)
+    return remoto.configuracao(engine, settings.scheduler_interval, coletor.provedor_id)
 
 
 @app.post("/collectors/ingest")
@@ -997,6 +1031,13 @@ def receber_lote(lote: remoto.Lote, request: Request,
         return remoto.receber(engine, coletor, lote, ip_de(request))
     except remoto.LoteForaDoTempo as e:
         raise HTTPException(422, str(e))
+
+
+# ---------- provedores (gestor da plataforma; criar e desativar é pela linha de comando) ----------
+@app.get("/provedores")
+def listar_provedores(request: Request, user: Usuario = Depends(exigir("gestor"))):
+    so_plataforma(request, user)
+    return provedores.listar(engine)
 
 
 # ---------- interface web (arquivos estáticos em backend/web) ----------

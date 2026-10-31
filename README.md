@@ -55,11 +55,23 @@ No Zabbix, crie um token de API (Usuários → Tokens de API) para um usuário c
 
 Avisos de **chamado aberto** e **resolvido**, **coletor sem sinal** e **de volta**, e **backup que falhou**. Cada aviso é gravado numa fila no banco, na mesma transação do evento, e o agendador envia a fila a cada ciclo: uma rede lenta não atrasa a coleta e nenhum aviso se perde se a API reiniciar ou a internet cair. Um canal que já entregou não recebe de novo na nova tentativa; depois de 5 tentativas o aviso fica como "falhou".
 
-- **Telegram:** `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID` (crie o bot com o @BotFather; o chat id aparece em `https://api.telegram.org/bot<token>/getUpdates`).
+- **Telegram:** `TELEGRAM_BOT_TOKEN` (crie o bot com o @BotFather) e `TELEGRAM_CHAT_ID` (o chat id aparece em `https://api.telegram.org/bot<token>/getUpdates`).
 - **E-mail:** `SMTP_HOST`, `SMTP_PORT` (587 com STARTTLS ou 465), `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` e `NOTIFY_EMAIL_TO` (vírgulas para vários).
+- **Por provedor:** o bot e o servidor de e-mail são da plataforma; o destino é de cada provedor. O gestor informa o chat do Telegram e os e-mails da equipe em **Notificações → Destino dos avisos** (`PUT /notificacoes/destino`). `TELEGRAM_CHAT_ID` e `NOTIFY_EMAIL_TO` valem só para o provedor da plataforma, quando ele não tem destino próprio.
 - **Links:** com `APP_URL`, cada aviso traz o link da tela (por exemplo, o chamado).
 - **Tela Notificações** (NOC e gestor): canais, fila e histórico com o resultado de cada envio; o gestor tem **Enviar teste**. Pelo terminal: `python -m app.cli avisos` (envia a fila agora) e `avisos-teste`.
 - Sem nenhum canal, os avisos ficam só no histórico. O token e a senha ficam no `.env` e nunca vão para o log, a tela ou o banco.
+
+## Vários provedores (multi-tenant)
+
+Uma instalação do ProvNOC atende vários provedores. Todos ficam no mesmo banco, separados pela coluna `provedor_id`, e cada rota filtra pelo provedor de quem está logado: equipamentos, chamados, alertas, medições, coletores, usuários, importações, avisos e auditoria. O banco garante que o pai de um equipamento e a causa raiz de um chamado sejam do mesmo provedor.
+
+- **Provedor da plataforma:** quem hospeda o ProvNOC. A migração cria esse provedor ("Provedor principal") e põe nele tudo o que já existia. Só os usuários dele veem o **backup**, a **importação pelo Zabbix** do `.env`, o resultado detalhado do agendador e a lista de provedores (`GET /provedores`, gestor).
+- **Cadastro (terminal):** `python -m app.cli provedor-criar fibra-norte --nome "Fibra Norte"` e depois `python -m app.cli criar-usuario ana --nome "Ana" --perfil gestor --provedor fibra-norte`. O gestor do provedor cria os outros usuários pela tela. `provedores` lista; `provedor-desativar` bloqueia o login, os coletores e a coleta de um provedor, e `provedor-ativar` reativa.
+- **Nomes:** equipamentos e coletores têm nome único dentro do provedor (dois provedores podem ter uma `OLT-02`). O nome de usuário é único na plataforma, porque o login não pede o provedor.
+- **Coletor remoto:** o token já identifica o provedor; o coletor só recebe e só atualiza os equipamentos do próprio provedor.
+- **Simulação e laboratório:** pela tela, cada provedor simula a própria rede. Pelo terminal (`falha`, `queda`, `lab`, `snmp`), os comandos agem no provedor da plataforma.
+- **Limites:** o número do chamado (INC-0001) é único na plataforma, então um provedor vê saltos na numeração. Não há tela para criar provedores, só o terminal.
 
 ## Backup do banco
 

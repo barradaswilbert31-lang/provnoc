@@ -363,7 +363,7 @@ textarea { line-height: 1.5; }
 }
 @media (max-width: 900px) {
   .layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
-  .barra-movel .brand-sub { display: none; }
+  .barra-movel .brand-sub { margin-top: 1px; }   /* o provedor fica à vista também no celular */
   .barra-movel { display: flex; align-items: center; gap: 10px; position: sticky; top: 0; z-index: 25;
                  background: var(--side); color: #fff; padding: 10px max(12px, env(safe-area-inset-right, 0px)) 10px max(12px, env(safe-area-inset-left, 0px)); }
   .barra-movel .btn { color: #fff; border-color: rgba(255, 255, 255, .16); background: transparent; box-shadow: none; }

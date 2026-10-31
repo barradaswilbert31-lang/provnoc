@@ -15,6 +15,7 @@ from .cycle import DOWN_AFTER, inject_fault, repair_fault, run_cycle
 from .db import engine
 from .incidents import codigo, historico, listar, metricas, sync_incidents
 from .lab import derrubar, desfazer, preparar, religar
+from . import provedores
 from .repository import load_rede, restore_all, save_status
 from .security import hash_password
 from .snmpsim import definir_interface
@@ -72,16 +73,50 @@ def criar_usuario(args) -> None:
         raise SystemExit("Senha curta demais.")
     if senha != getpass.getpass("Repita a senha: "):
         raise SystemExit("As senhas não conferem.")
+    prov = _provedor(args.provedor)
     try:
         with engine.begin() as conn:
             conn.execute(
-                text("INSERT INTO users (username, name, password_hash, role) "
-                     "VALUES (:u, :n, :h, :r)"),
-                {"u": args.username, "n": args.nome, "h": hash_password(senha), "r": args.perfil})
-            audit("usuario_criado", "cli", args.username, args.perfil, conn=conn)
+                text("INSERT INTO users (provedor_id, username, name, password_hash, role) "
+                     "VALUES (:p, :u, :n, :h, :r)"),
+                {"p": prov.id, "u": args.username, "n": args.nome, "h": hash_password(senha), "r": args.perfil})
+            audit("usuario_criado", "cli", args.username, args.perfil, conn=conn, provedor=prov.id)
     except IntegrityError:
         raise SystemExit("Esse usuário já existe.")
-    print(f"Usuário '{args.username}' criado com perfil {args.perfil}.")
+    print(f"Usuário '{args.username}' criado com perfil {args.perfil} no provedor {prov.nome}.")
+
+
+def _provedor(slug: str | None):
+    """O provedor pelo identificador; sem identificador, o da plataforma."""
+    p = provedores.por_slug(engine, slug) if slug else provedores.obter(engine, provedores.principal(engine))
+    if p is None:
+        raise SystemExit(f"Provedor '{slug}' não existe. Veja a lista com: python -m app.cli provedores")
+    return p
+
+
+def comando_provedores(args) -> None:
+    try:
+        if args.cmd == "provedor-criar":
+            pid = provedores.criar(engine, args.slug, args.nome)
+            audit("provedor_criado", "cli", args.slug, args.nome, provedor=pid)
+            print(f"Provedor '{args.nome}' criado ({args.slug}). Crie o primeiro gestor com:")
+            print(f"  python -m app.cli criar-usuario <usuario> --nome \"<nome>\" --perfil gestor --provedor {args.slug}")
+            return
+        if args.cmd in ("provedor-desativar", "provedor-ativar"):
+            p = _provedor(args.slug)
+            ativo = args.cmd == "provedor-ativar"
+            provedores.definir_ativo(engine, p.id, ativo)
+            audit("provedor_ativado" if ativo else "provedor_desativado", "cli", p.slug, None, provedor=p.id)
+            print(f"Provedor {p.nome} " + ("ativado." if ativo else
+                  "desativado: os usuários e coletores dele deixam de entrar, e a coleta dele para."))
+            return
+    except provedores.ProvedorInvalido as e:
+        raise SystemExit(str(e))
+    for p in provedores.listar(engine):
+        marca = " (plataforma)" if p["plataforma"] else ""
+        estado = "" if p["ativo"] else " [desativado]"
+        print(f"{p['slug']:<20} {p['nome']}{marca}{estado} · {p['equipamentos']} equipamentos, "
+              f"{p['usuarios']} usuários, {p['coletores']} coletores")
 
 
 def comando_lab(args) -> None:
@@ -129,8 +164,9 @@ def comando_snmp(args) -> None:
         raise SystemExit("Defina SNMP_COMMUNITY (v2c) ou SNMP_VERSION=3 com SNMP_USER e "
                          "SNMP_AUTH_PASSWORD no .env.")
     with engine.connect() as conn:
-        r = conn.execute(text("SELECT host(ip) AS ip, snmp_if_index AS idx FROM devices WHERE name = :n"),
-                         {"n": args.equipamento}).one_or_none()
+        r = conn.execute(text("SELECT host(ip) AS ip, snmp_if_index AS idx FROM devices "
+                              "WHERE provedor_id = :p AND name = :n"),
+                         {"n": args.equipamento, "p": provedores.principal(conn)}).one_or_none()
     if r is None:
         raise SystemExit(f"'{args.equipamento}' não existe.")
     if not r.ip:
@@ -177,6 +213,15 @@ def main() -> None:
     c.add_argument("username")
     c.add_argument("--nome", required=True)
     c.add_argument("--perfil", required=True, choices=["noc", "tecnico", "gestor"])
+    c.add_argument("--provedor", help="identificador do provedor (padrão: o da plataforma)")
+    sub.add_parser("provedores", help="lista os provedores atendidos")
+    pc = sub.add_parser("provedor-criar", help="cadastra um provedor (multi-tenant)")
+    pc.add_argument("slug", help="identificador: a-z, 0-9 e hífen (ex.: fibra-norte)")
+    pc.add_argument("--nome", required=True)
+    pd = sub.add_parser("provedor-desativar", help="bloqueia o acesso e a coleta de um provedor")
+    pd.add_argument("slug")
+    pa = sub.add_parser("provedor-ativar", help="reativa um provedor")
+    pa.add_argument("slug")
     bk = sub.add_parser("backup", help="faz um backup do banco agora (e testa a restauração)")
     bk.add_argument("--sem-teste", action="store_true", help="não testa a restauração")
     bv = sub.add_parser("backup-verificar", help="confere a integridade de um arquivo de backup")
@@ -187,17 +232,23 @@ def main() -> None:
     br.add_argument("arquivo")
     br.add_argument("--destino", required=True, help="endereço do banco vazio (postgresql+pg8000://...)")
     sub.add_parser("avisos", help="confere coletores sem sinal e envia agora os avisos pendentes")
-    sub.add_parser("avisos-teste", help="manda uma mensagem de teste pelos canais configurados")
+    sub.add_parser("avisos-teste", help="manda uma mensagem de teste pelos canais do provedor da plataforma")
     args = ap.parse_args()
+
+    if args.cmd.startswith("provedor"):
+        comando_provedores(args)
+        return
 
     if args.cmd in ("avisos", "avisos-teste"):
         from . import notificacoes
-        canais = notificacoes.canais_configurados()
+        plataforma = _provedor(None)
+        canais = notificacoes.canais_configurados(plataforma)
         print("Canais configurados: " + (", ".join(canais) if canais else "nenhum (avisos ficam só no histórico)"))
         if args.cmd == "avisos-teste":
             if not canais:
                 raise SystemExit("Preencha TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID, ou SMTP_HOST, SMTP_FROM e NOTIFY_EMAIL_TO no .env.")
-            for canal, r in notificacoes.enviar_agora("Teste do ProvNOC", "Mensagem de teste pela linha de comando.").items():
+            for canal, r in notificacoes.enviar_agora("Teste do ProvNOC", "Mensagem de teste pela linha de comando.",
+                                                      plataforma).items():
                 print(f"  {canal}: {r}")
             return
         for linha in notificacoes.verificar_coletores(engine):
@@ -260,7 +311,7 @@ def main() -> None:
         return
 
     if args.cmd == "restaurar":
-        restore_all(engine)
+        restore_all(engine, provedores.principal(engine))
     elif args.cmd == "queda":
         rede = load_rede(engine)
         if args.equipamento not in rede:
