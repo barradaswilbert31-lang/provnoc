@@ -55,6 +55,8 @@ class Device(Base):
     provedor_id: Mapped[int] = _provedor()
     # o pai é do mesmo provedor (garantido pela chave estrangeira composta abaixo)
     parent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), index=True)
+    # pai reserva (segundo uplink, anel): o equipamento só fica isolado se os dois pais caírem
+    backup_parent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     name: Mapped[str] = mapped_column(String(100))
     type: Mapped[str] = mapped_column(String(20))
     ip: Mapped[str | None] = mapped_column(INET)
@@ -78,6 +80,10 @@ class Device(Base):
         UniqueConstraint("id", "provedor_id", name="uq_devices_id_provedor"),
         ForeignKeyConstraint(["parent_id", "provedor_id"], ["devices.id", "devices.provedor_id"],
                              name="fk_devices_pai_mesmo_provedor"),
+        ForeignKeyConstraint(["backup_parent_id", "provedor_id"], ["devices.id", "devices.provedor_id"],
+                             name="fk_devices_reserva_mesmo_provedor"),
+        CheckConstraint("backup_parent_id IS NULL OR (backup_parent_id <> id AND backup_parent_id "
+                        "IS DISTINCT FROM parent_id)", name="ck_devices_reserva"),
     )
 
 

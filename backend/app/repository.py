@@ -5,9 +5,10 @@ from .correlation import Node, Rede
 from .provedores import ativos, principal
 
 _CARREGAR = text("""
-SELECT d.name, d.type, p.name AS parent, d.clients, d.status
+SELECT d.name, d.type, p.name AS parent, d.clients, d.status, r.name AS reserva
 FROM devices d
 LEFT JOIN devices p ON p.id = d.parent_id
+LEFT JOIN devices r ON r.id = d.backup_parent_id
 WHERE d.provedor_id = :p
 """)
 
@@ -16,7 +17,7 @@ def load_rede(engine: Engine, provedor: int | None = None) -> Rede:
     """Monta em memória a rede de um provedor (sem provedor: o da plataforma)."""
     with engine.connect() as conn:
         rows = conn.execute(_CARREGAR, {"p": provedor or principal(conn)}).all()
-    return {r.name: Node(r.name, r.type, r.parent, r.clients, r.status) for r in rows}
+    return {r.name: Node(r.name, r.type, r.parent, r.clients, r.status, r.reserva) for r in rows}
 
 
 def save_status(engine: Engine, rede: Rede, provedor: int | None = None) -> None:

@@ -1,7 +1,7 @@
 from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Engine
 
-from .correlation import descendants
+from .correlation import alcancaveis, isolados
 from .incidents import sync_incidents, vincular_alertas
 from .provedores import principal
 from .repository import TODOS, load_rede, provedores_do_ciclo
@@ -41,16 +41,20 @@ def next_interface(caida: bool, falhas: int, sucessos: int, if_status: int | Non
     return caida, falhas, sucessos
 
 
-def _afetados(engine: Engine, nome: str, provedor: int) -> list[str]:
+def _definir_falha(engine: Engine, nome: str, valor: bool, provedor: int | None) -> int:
+    """Falha: o equipamento e quem fica sem caminho, contando as falhas já injetadas. Reparo: o
+    equipamento e quem depende dele por algum caminho (pai ou pai reserva)."""
+    provedor = provedor or principal(engine)
     rede = load_rede(engine, provedor)
     if nome not in rede:
         raise KeyError(nome)
-    return [nome] + descendants(rede, nome)
-
-
-def _definir_falha(engine: Engine, nome: str, valor: bool, provedor: int | None) -> int:
-    provedor = provedor or principal(engine)
-    nomes = _afetados(engine, nome, provedor)
+    if valor:
+        with engine.connect() as conn:
+            ja = set(conn.execute(text("SELECT name FROM devices WHERE provedor_id = :p AND sim_fault"),
+                                  {"p": provedor}).scalars())
+        nomes = [n for n in isolados(rede, ja | {nome}) if n not in ja]
+    else:
+        nomes = [nome] + alcancaveis(rede, nome)
     stmt = text("UPDATE devices SET sim_fault = :v WHERE provedor_id = :p AND name IN :n").bindparams(
         bindparam("n", expanding=True))
     with engine.begin() as conn:

@@ -1,6 +1,6 @@
 """Importação de topologia por CSV: leitura, validação, prévia e aplicação.
 
-Colunas: nome, tipo, pai (obrigatórias); ip, clientes (opcionais).
+Colunas: nome, tipo, pai (obrigatórias); ip, clientes e pai_reserva (opcionais).
 Uma coluna opcional ausente deixa o campo intacto; presente e vazia, limpa o campo.
 Equipamentos que não estão no arquivo nunca são alterados nem apagados.
 Cada importação que muda algo fica registrada (antes e depois) e pode ser desfeita.
@@ -21,7 +21,7 @@ from .provedores import principal
 TIPOS = {"router", "pop", "olt", "cto", "switch", "radio"}
 ALIASES = {"roteador": "router", "rádio": "radio"}
 OBRIGATORIAS = ("nome", "tipo", "pai")
-OPCIONAIS = ("ip", "clientes")
+OPCIONAIS = ("ip", "clientes", "pai_reserva")
 MAX_LINHAS = 500
 MAX_CARACTERES = 262144
 MAX_CLIENTES = 1_000_000
@@ -65,7 +65,7 @@ def ler_csv(texto: str) -> tuple[list[str], list[dict], list[str]]:
             erros.append("Faltam as colunas: " + ", ".join(faltam) + ".")
         if extras:
             erros.append("Colunas desconhecidas: " + ", ".join(extras)
-                         + ". Use: nome, tipo, pai, ip, clientes.")
+                         + ". Use: nome, tipo, pai, ip, clientes, pai_reserva.")
         if len(set(cabecalho)) != len(cabecalho):
             erros.append("Há colunas repetidas no cabeçalho.")
         if erros:
@@ -112,7 +112,7 @@ def analisar(texto: str, existentes: dict) -> tuple[dict, list[dict]]:
     itens: dict[str, dict] = {}     # nome -> dados normalizados
     por_linha: dict[int, dict] = {}
     vistos: dict[str, int] = {}
-    tem_ip, tem_clientes = "ip" in cabecalho, "clientes" in cabecalho
+    tem_ip, tem_clientes, tem_reserva = "ip" in cabecalho, "clientes" in cabecalho, "pai_reserva" in cabecalho
 
     # 1) campo a campo
     for ln in linhas:
@@ -155,17 +155,28 @@ def analisar(texto: str, existentes: dict) -> tuple[dict, list[dict]]:
                     erros.append(f"Clientes inválido: use um inteiro de 0 a {MAX_CLIENTES}.")
                 else:
                     clientes = int(c["clientes"])
+        reserva = VAZIO
+        if tem_reserva:
+            reserva = c.get("pai_reserva") or None
+            if reserva is not None and reserva == nome:
+                erros.append("O equipamento não pode ser o próprio pai reserva.")
+            elif reserva is not None and reserva == pai:
+                erros.append("O pai reserva precisa ser diferente do pai.")
+            elif reserva is not None and pai is None:
+                erros.append("Um equipamento sem pai (raiz) não tem pai reserva.")
         if tipo == "cto" and ip not in (VAZIO, None):
             avisos.append("CTOs são passivas e normalmente não têm IP.")
         if not erros:
             itens[nome] = {"name": nome, "type": tipo, "parent": pai, "ip": ip,
-                           "clients": clientes, "linha": ln["linha"]}
+                           "clients": clientes, "backup": reserva, "linha": ln["linha"]}
 
     # 2) a árvore final (banco + arquivo)
     arvore = {n: dict(v) for n, v in existentes.items()}
     for nome, it in itens.items():
-        base = dict(arvore.get(nome, {"type": None, "parent": None, "ip": None, "clients": 0}))
+        base = dict(arvore.get(nome, {"type": None, "parent": None, "ip": None, "clients": 0, "backup": None}))
         base["type"], base["parent"] = it["type"], it["parent"]
+        if it["backup"] is not VAZIO:
+            base["backup"] = it["backup"]
         if it["ip"] is not VAZIO:
             base["ip"] = it["ip"]
         if it["clients"] is not VAZIO:
@@ -180,6 +191,20 @@ def analisar(texto: str, existentes: dict) -> tuple[dict, list[dict]]:
     for nome, it in itens.items():
         if it["parent"] is not None and it["parent"] not in arvore:
             marcar(nome, f"O pai '{it['parent']}' não existe no arquivo nem no sistema.")
+        reserva = arvore[nome].get("backup")
+        if reserva is not None and nome in itens:
+            if reserva not in arvore:
+                marcar(nome, f"O pai reserva '{reserva}' não existe no arquivo nem no sistema.")
+            elif reserva == arvore[nome].get("parent"):
+                marcar(nome, "O pai reserva precisa ser diferente do pai.")
+            else:
+                acima, visto = reserva, set()         # o reserva não pode estar abaixo do próprio equipamento
+                while acima is not None and acima in arvore and acima not in visto:
+                    if acima == nome:
+                        marcar(nome, f"O pai reserva '{reserva}' está abaixo de {nome} (laço).")
+                        break
+                    visto.add(acima)
+                    acima = arvore[acima].get("parent")
     ja_ciclo: set[str] = set()
     for nome in list(itens):
         cam = _ciclo(arvore, nome)
@@ -224,6 +249,8 @@ def analisar(texto: str, existentes: dict) -> tuple[dict, list[dict]]:
             mud.append(f"ip: {atual['ip'] or '—'} → {it['ip'] or '—'}")
         if it["clients"] is not VAZIO and atual["clients"] != it["clients"]:
             mud.append(f"clientes: {atual['clients']} → {it['clients']}")
+        if it["backup"] is not VAZIO and atual.get("backup") != it["backup"]:
+            mud.append(f"pai reserva: {atual.get('backup') or '—'} → {it['backup'] or '—'}")
         rel["mudancas"] = mud
         rel["acao"] = "atualizar" if mud else "igual"
 
@@ -240,11 +267,17 @@ def analisar(texto: str, existentes: dict) -> tuple[dict, list[dict]]:
 
 def carregar_existentes(conn, provedor: int | None = None) -> dict:
     linhas = conn.execute(text(
-        "SELECT d.name, d.type, host(d.ip) AS ip, d.clients, p.name AS parent "
-        "FROM devices d LEFT JOIN devices p ON p.id = d.parent_id WHERE d.provedor_id = :p"),
+        "SELECT d.name, d.type, host(d.ip) AS ip, d.clients, p.name AS parent, r.name AS backup "
+        "FROM devices d LEFT JOIN devices p ON p.id = d.parent_id LEFT JOIN devices r ON r.id = d.backup_parent_id "
+        "WHERE d.provedor_id = :p"),
         {"p": provedor or principal(conn)}).all()
-    return {r.name: {"type": r.type, "parent": r.parent, "ip": r.ip, "clients": r.clients}
+    return {r.name: {"type": r.type, "parent": r.parent, "ip": r.ip, "clients": r.clients, "backup": r.backup}
             for r in linhas}
+
+
+def _com_reserva(estado: dict | None) -> dict | None:
+    """Importações gravadas antes do pai reserva não têm a chave: vale como sem reserva."""
+    return None if estado is None else {"backup": None, **estado}
 
 
 def previa(engine: Engine, texto: str, provedor: int | None = None) -> dict:
@@ -290,6 +323,11 @@ def importar(engine: Engine, texto: str, usuario: str | None = None, provedor: i
                 "UPDATE devices SET parent_id = (SELECT id FROM devices WHERE provedor_id = :prov AND name = :p) "
                 "WHERE provedor_id = :prov AND name = :n"),
                 {"p": it["parent"], "n": it["name"], "prov": prov})
+            if it["backup"] is not VAZIO:
+                conn.execute(text(
+                    "UPDATE devices SET backup_parent_id = (SELECT id FROM devices WHERE provedor_id = :prov "
+                    "AND name = :r) WHERE provedor_id = :prov AND name = :n"),
+                    {"r": it["backup"], "n": it["name"], "prov": prov})
         r = relatorio["resumo"]
         importacao = None
         if itens:
@@ -351,7 +389,7 @@ def desfazer(engine: Engine, importacao: int, usuario: str | None = None, proved
                                    "Desfaça as mais novas primeiro.")
         mudancas: dict = imp.changes
         atual = carregar_existentes(conn, prov)
-        mudou = sorted(n for n, m in mudancas.items() if atual.get(n) != m["depois"])
+        mudou = sorted(n for n, m in mudancas.items() if atual.get(n) != _com_reserva(m["depois"]))
         if mudou:
             raise DesfazerRecusado("Estes equipamentos mudaram depois da importação: "
                                    + _lista(mudou) + ". Desfazer apagaria essas mudanças.")
@@ -368,7 +406,7 @@ def desfazer(engine: Engine, importacao: int, usuario: str | None = None, proved
                                        "chamados: " + _lista(presos) + ". Desfazer apagaria esse histórico.")
             # quem está pendurado num equipamento criado e não volta para outro pai ficaria órfão
             pendurados = conn.execute(text(
-                "SELECT c.name FROM devices c JOIN devices p ON p.id = c.parent_id "
+                "SELECT DISTINCT c.name FROM devices c JOIN devices p ON p.id = c.parent_id OR p.id = c.backup_parent_id "
                 "WHERE p.provedor_id = :p AND p.name IN :n ORDER BY c.name").bindparams(lista_n),
                 {"n": criados, "p": prov}).scalars().all()
             orfaos = [f for f in pendurados if f not in criados and f not in restaurar]
@@ -381,8 +419,9 @@ def desfazer(engine: Engine, importacao: int, usuario: str | None = None, proved
                          {"t": a["type"], "ip": a["ip"], "c": a["clients"], "n": nome, "p": prov})
         for nome, a in restaurar.items():   # os pais depois, como na importação
             conn.execute(text("UPDATE devices SET parent_id = (SELECT id FROM devices WHERE provedor_id = :prov "
-                              "AND name = :p) WHERE provedor_id = :prov AND name = :n"),
-                         {"p": a["parent"], "n": nome, "prov": prov})
+                              "AND name = :p), backup_parent_id = (SELECT id FROM devices WHERE provedor_id = :prov "
+                              "AND name = :r) WHERE provedor_id = :prov AND name = :n"),
+                         {"p": a["parent"], "r": a.get("backup"), "n": nome, "prov": prov})
         if criados:
             conn.execute(text("DELETE FROM devices WHERE provedor_id = :p AND name IN :n").bindparams(lista_n),
                          {"n": criados, "p": prov})

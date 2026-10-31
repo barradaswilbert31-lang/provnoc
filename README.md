@@ -80,6 +80,16 @@ Os equipamentos contam pelo LLDP quem está ligado em cada porta (LLDP-MIB, lida
 - **CTOs e passivos:** não falam LLDP e mantêm o pai que já têm.
 - **Laboratório:** o agente simulado (`python -m app.snmpsim`) responde à LLDP-MIB com os vizinhos da rede do `seed.py`. Depois de `python -m app.cli lab preparar`, rode `python -m app.cli lldp`.
 
+## Caminho redundante (pai reserva)
+
+Num anel de fibra ou com dois uplinks, um equipamento tem um **pai reserva**: o segundo caminho até a raiz.
+
+- **Correlação:** o equipamento só é dado como "suprimido" (efeito da queda de cima) quando o pai **e** o pai reserva estão fora. Se ele cai com o reserva no ar, ele mesmo é a causa raiz.
+- **Impacto:** o chamado conta só os clientes do que caiu de fato. Quem segue no ar pelo outro caminho não entra, e nada é contado duas vezes.
+- **Simulação:** derrubar um POP só derruba quem fica sem caminho nenhum. As falhas já injetadas contam.
+- **Cadastro:** coluna opcional `pai_reserva` no CSV (vazia limpa o campo). Ela é validada: precisa existir, ser diferente do pai, não pode ficar abaixo do próprio equipamento e a raiz não tem reserva. A sugestão por **LLDP** preenche o reserva quando acha um anel.
+- **Tela:** "reserva: POP-B" na topologia e "Pai reserva" no equipamento.
+
 ## Interface caída com o equipamento no ar
 
 Quando o equipamento tem uma interface monitorada (`snmp_if_index`, lida por SNMP) e ela sai de "up" com o equipamento respondendo, os clientes atrás dela ficam sem serviço mesmo com o ping funcionando. O ProvNOC trata isso como falha, com a mesma histerese das quedas.
