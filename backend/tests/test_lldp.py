@@ -152,9 +152,13 @@ def test_anel_vira_alternativa_e_raiz_ambigua_pede_raiz():
     s = lldp.sugerir(leituras, _existentes())
     assert s["alternativas"] == [{"equipamento": "OLT-02", "escolhido": "POP-A", "outros": ["POP-B"]}]
     assert "OLT-02,olt,POP-A,POP-B" in s["conteudo"]                 # o outro lado do anel vira o pai reserva
+    # dois sem pai, um só roteador: ele é a raiz (como no teste com dois RouterOS de verdade)
+    assert lldp.sugerir(_leituras(), _existentes({"POP-B": None}))["raiz"] == "Backbone"
+    dois_roteadores = _existentes({"POP-B": None})
+    dois_roteadores["POP-B"]["type"] = "router"
     with pytest.raises(lldp.SugestaoInvalida, match="mais de uma"):
-        lldp.sugerir(_leituras(), _existentes({"POP-B": None}))
-    assert lldp.sugerir(_leituras(), _existentes({"POP-B": None}), "Backbone")["raiz"] == "Backbone"
+        lldp.sugerir(_leituras(), dois_roteadores)
+    assert lldp.sugerir(_leituras(), dois_roteadores, "Backbone")["raiz"] == "Backbone"
     with pytest.raises(lldp.SugestaoInvalida, match="não existe"):
         lldp.sugerir(_leituras(), _existentes(), "NAO-EXISTE")
 
@@ -281,3 +285,53 @@ def test_walk_contra_o_snmpd_do_net_snmp():
         assert dict(linhas)[snmp.SYS_NAME] == "OLT-DOCKER" and snmp.SYS_UPTIME in oids
         chaves = [tuple(int(x) for x in o.split(".")) for o in oids]
         assert chaves == sorted(chaves) and all(snmp.dentro(o, "1.3.6.1.2.1.1") for o in oids)
+
+
+# ---------- comportamentos vistos num RouterOS 7.16 de verdade (MikroTik CHR) ----------
+def _agente_routeros(mib: dict):
+    """Responde como o RouterOS: no fim de uma tabela, o GETNEXT devolve o OID pedido vazio e mais o
+    próximo objeto da MIB (duas variáveis para um pedido)."""
+    s_ = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s_.bind(("127.0.0.1", 0))
+    parar = threading.Event()
+    ordem = sorted(mib, key=lambda o: tuple(int(x) for x in o.split(".")))
+
+    def responder():
+        s_.settimeout(0.2)
+        while not parar.is_set():
+            try:
+                dados, de = s_.recvfrom(65535)
+            except OSError:
+                continue
+            m = snmp.decodificar_mensagem(dados)
+            pedido = m["varbinds"][0][0]
+            alvo = tuple(int(x) for x in pedido.split("."))
+            seguinte = next((o for o in ordem if tuple(int(x) for x in o.split(".")) > alvo), None)
+            base_tabela = ".".join(pedido.split(".")[:11])
+            if seguinte is None or not seguinte.startswith(base_tabela):
+                vbs = snmp.tlv(snmp.SEQUENCIA, snmp.codificar_oid(pedido) + snmp.tlv(snmp.NULO, b""))
+                vbs += snmp.tlv(snmp.SEQUENCIA, snmp.codificar_oid("1.3.6.1.2.1.1.1.0") + snmp.tlv(snmp.OCTETS, b"RouterOS CHR"))
+            else:
+                vbs = snmp.tlv(snmp.SEQUENCIA, snmp.codificar_oid(seguinte) + snmp.tlv(snmp.OCTETS, mib[seguinte].encode()))
+            pdu = snmp.tlv(snmp.GET_RESPONSE, snmp.codificar_inteiro(m["request_id"]) + snmp.codificar_inteiro(0)
+                           + snmp.codificar_inteiro(0) + snmp.tlv(snmp.SEQUENCIA, vbs))
+            s_.sendto(snmp.tlv(snmp.SEQUENCIA, snmp.codificar_inteiro(1) + snmp.tlv(snmp.OCTETS, COMUNIDADE.encode()) + pdu), de)
+    t = threading.Thread(target=responder, daemon=True)
+    t.start()
+    return s_, parar, t
+
+
+def test_lldp_de_um_routeros():
+    """Tabelas como as lidas no CHR-POP-A: PortId local é o MAC, o nome está na descrição, e o
+    walk recebe duas variáveis no fim de cada tabela."""
+    base = "1.0.8802.1.1.2.1"
+    mib = {f"{base}.3.7.1.3.3": "52:54:00:aa:00:02", f"{base}.3.7.1.4.3": "ether2",
+           f"{base}.4.1.1.7.0.3.1": "ether2", f"{base}.4.1.1.9.0.3.1": "CHR-OLT-B"}
+    s_, parar, t = _agente_routeros(mib)
+    try:
+        assert lldp.ler_vizinhos("127.0.0.1", COMUNIDADE, s_.getsockname()[1], 2.0) == [
+            {"porta_local": "ether2", "vizinho": "CHR-OLT-B", "porta_vizinho": "ether2", "ip_vizinho": None}]
+    finally:
+        parar.set()
+        t.join()
+        s_.close()

@@ -20,7 +20,9 @@ from . import snmp   # só biblioteca padrão: o agente coletor usa ler_vizinhos
 
 LLDP = "1.0.8802.1.1.2.1"
 LOC_PORTA = LLDP + ".3.7.1.3"           # lldpLocPortId.<porta local>
+LOC_DESC = LLDP + ".3.7.1.4"            # lldpLocPortDesc: no RouterOS o PortId local é o MAC e o nome fica aqui
 REM_PORTA = LLDP + ".4.1.1.7"           # lldpRemPortId.<timeMark>.<porta local>.<índice>
+REM_DESC = LLDP + ".4.1.1.8"            # lldpRemPortDesc (quando o vizinho manda)
 REM_NOME = LLDP + ".4.1.1.9"            # lldpRemSysName.<timeMark>.<porta local>.<índice>
 REM_END = LLDP + ".4.2.1.3"             # lldpRemManAddrIfSubtype.<tm>.<porta>.<índice>.<tipo>.<tam>.<endereço>
 MAX_VIZINHOS = 200
@@ -34,10 +36,16 @@ def ler_vizinhos(ip: str, credencial, porta: int = 161, timeout: float = 1.0) ->
     """Vizinhos LLDP de um equipamento: [{porta_local, vizinho, porta_vizinho, ip_vizinho}]."""
     portas_locais = {_sufixo(o, LOC_PORTA)[0]: str(v) for o, v in snmp.walk(ip, LOC_PORTA, credencial, porta, timeout)
                      if v is not None}
+    # a descrição ("ether2") é mais útil que um PortId em forma de MAC; o simulador e outros
+    # fabricantes já mandam o nome no PortId e podem não ter a descrição
+    portas_locais.update({_sufixo(o, LOC_DESC)[0]: str(v) for o, v in snmp.walk(ip, LOC_DESC, credencial, porta, timeout)
+                          if v})
     nomes = {_sufixo(o, REM_NOME)[:3]: str(v) for o, v in snmp.walk(ip, REM_NOME, credencial, porta, timeout)
              if v}
     portas = {_sufixo(o, REM_PORTA)[:3]: str(v) for o, v in snmp.walk(ip, REM_PORTA, credencial, porta, timeout)
               if v is not None}
+    portas.update({_sufixo(o, REM_DESC)[:3]: str(v) for o, v in snmp.walk(ip, REM_DESC, credencial, porta, timeout)
+                   if v})
     enderecos: dict[tuple, str] = {}
     for o, _ in snmp.walk(ip, REM_END, credencial, porta, timeout):
         s = _sufixo(o, REM_END)
@@ -91,6 +99,9 @@ def sugerir(vizinhos: dict[str, list[dict]], existentes: dict, raiz: str | None 
 
     if raiz is None:
         candidatas = sorted(n for n in adj if existentes[n].get("parent") is None)
+        roteadores = [n for n in candidatas if existentes[n].get("type") == "router"]
+        if len(candidatas) > 1 and len(roteadores) == 1:
+            candidatas = roteadores        # vários sem pai, mas um só roteador: ele é a borda
         if len(candidatas) != 1:
             raise SugestaoInvalida("Informe a raiz (o roteador de borda): "
                                    + ("nenhum equipamento sem pai aparece no LLDP" if not candidatas

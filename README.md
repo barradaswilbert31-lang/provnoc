@@ -188,6 +188,24 @@ O que a implantação garante:
 - **Teste local:** com `DOMINIO=localhost` (e `HTTP_PORT`/`HTTPS_PORT`, se 80 e 443 estiverem ocupadas), o Caddy usa uma autoridade própria. O certificado dela fica em `/data/caddy/pki/authorities/local/root.crt`, no contêiner do Caddy.
 - **Separação:** o projeto se chama `provnoc-producao`, separado do `docker-compose.yml` de desenvolvimento.
 
+## Validação com RouterOS de verdade (MikroTik CHR)
+
+Dois MikroTik CHR 7.16.2 em QEMU, num contêiner (ver [lab/routeros/LEIA-ME.md](lab/routeros/LEIA-ME.md)), foram usados para validar contra um sistema de roteador real:
+
+- SNMPv2c;
+- SNMPv3 com SHA e com SHA + AES;
+- walk;
+- leitura LLDP e sugestão de topologia;
+- detecção de interface caída.
+
+O teste mostrou três diferenças do RouterOS, agora tratadas e cobertas por testes de regressão:
+
+1. no fim de uma tabela, o GETNEXT devolve duas variáveis;
+2. o PortId local do LLDP vem em forma de MAC;
+3. o AES vem com enchimento no último bloco.
+
+Para o cadastro: no RouterOS, o `ifIndex` 1 é a `lo`, então a ether2 é o índice 3.
+
 ## Sessão e HTTPS
 
 - **Cookie HttpOnly:** ao entrar, a interface recebe a sessão num cookie `HttpOnly`, `SameSite=Strict` (e `Secure` em HTTPS). O JavaScript da página não lê o token, então um script injetado não consegue roubá-lo. Scripts e integrações continuam usando o token do corpo da resposta no cabeçalho `Authorization: Bearer`.
