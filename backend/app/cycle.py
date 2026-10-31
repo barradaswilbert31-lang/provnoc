@@ -25,6 +25,22 @@ def next_state(status: str, fail_streak: int, ok_streak: int, ok: bool) -> tuple
     return status, fail_streak, ok_streak
 
 
+def next_interface(caida: bool, falhas: int, sucessos: int, if_status: int | None) -> tuple[bool, int, int]:
+    """Histerese da interface monitorada, como a do equipamento: 3 leituras fora de "up" (1)
+    seguidas para declarar a interface caída e 2 em "up" para voltar. Sem leitura, nada muda."""
+    if if_status is None:
+        return caida, falhas, sucessos
+    if if_status == 1:
+        sucessos, falhas = sucessos + 1, 0
+        if caida and sucessos >= UP_AFTER:
+            caida = False
+    else:
+        falhas, sucessos = falhas + 1, 0
+        if not caida and falhas >= DOWN_AFTER:
+            caida = True
+    return caida, falhas, sucessos
+
+
 def _afetados(engine: Engine, nome: str, provedor: int) -> list[str]:
     rede = load_rede(engine, provedor)
     if nome not in rede:
@@ -85,8 +101,8 @@ def _ciclo(engine: Engine, provedor: int, observacoes: dict[str, bool] | None, a
     alertas: list[dict] = []
     with engine.begin() as conn:
         linhas = conn.execute(text(
-            "SELECT id, name, status, fail_streak, ok_streak, sim_fault "
-            "FROM devices WHERE provedor_id = :p ORDER BY name"), {"p": provedor}).all()
+            "SELECT id, name, status, fail_streak, ok_streak, sim_fault, snmp_if_index, if_caida, if_fail_streak, "
+            "if_ok_streak FROM devices WHERE provedor_id = :p ORDER BY name"), {"p": provedor}).all()
         for r in linhas:
             if observacoes is not None and r.name in observacoes:
                 ok = observacoes[r.name]
@@ -96,6 +112,16 @@ def _ciclo(engine: Engine, provedor: int, observacoes: dict[str, bool] | None, a
             medicoes.append({"d": str(r.id), "ok": ok, "rtt": a.get("rtt_ms"),
                              "up": a.get("uptime_s"), "ifs": a.get("if_status")})
             st, f, o = next_state(r.status, r.fail_streak, r.ok_streak, ok)
+            # a interface monitorada só é avaliada com o equipamento respondendo
+            leitura = a.get("if_status") if ok and r.snmp_if_index else None
+            ic, iff, ifo = next_interface(r.if_caida, r.if_fail_streak, r.if_ok_streak, leitura)
+            if (ic, iff, ifo) != (r.if_caida, r.if_fail_streak, r.if_ok_streak):
+                conn.execute(text("UPDATE devices SET if_caida = :c, if_fail_streak = :f, if_ok_streak = :o "
+                                  "WHERE id = CAST(:d AS uuid)"), {"c": ic, "f": iff, "o": ifo, "d": str(r.id)})
+                if ic != r.if_caida:
+                    mudancas.append(f"{r.name}: interface {r.snmp_if_index} " + ("caída" if ic else "de volta"))
+                    if ic:
+                        alertas.append({"d": str(r.id), "k": "interface_caida"})
             if (st, f, o) == (r.status, r.fail_streak, r.ok_streak):
                 continue
             if st != r.status:
@@ -104,7 +130,7 @@ def _ciclo(engine: Engine, provedor: int, observacoes: dict[str, bool] | None, a
                              {"s": st, "f": f, "o": o, "d": str(r.id)})
                 mudancas.append(f"{r.name}: {r.status} → {st}")
                 if st == "down":
-                    alertas.append({"d": str(r.id)})
+                    alertas.append({"d": str(r.id), "k": "fora_do_ar"})
             else:
                 conn.execute(text("UPDATE devices SET fail_streak = :f, ok_streak = :o WHERE id = CAST(:d AS uuid)"),
                              {"f": f, "o": o, "d": str(r.id)})
@@ -112,7 +138,7 @@ def _ciclo(engine: Engine, provedor: int, observacoes: dict[str, bool] | None, a
             conn.execute(text("INSERT INTO measurements (device_id, ok, rtt_ms, uptime_s, if_status) "
                               "VALUES (CAST(:d AS uuid), :ok, :rtt, :up, :ifs)"), medicoes)
         if alertas:
-            conn.execute(text("INSERT INTO alerts (device_id) VALUES (CAST(:d AS uuid))"), alertas)
+            conn.execute(text("INSERT INTO alerts (device_id, kind) VALUES (CAST(:d AS uuid), :k)"), alertas)
     resumo = mudancas + sync_incidents(engine, provedor)
     vincular_alertas(engine, provedor)
     return resumo

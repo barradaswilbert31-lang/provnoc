@@ -84,9 +84,9 @@ def test_sem_ping_e_sem_snmp_derruba_depois_de_tres_ciclos(banco):
     assert [(i.root, i.status) for i in incidentes()] == [("OLT-02", "open")]
 
 
-def test_interface_caida_e_registrada_mas_nao_abre_incidente(banco):
+def test_interface_caida_com_o_equipamento_no_ar_abre_chamado_de_interface(banco):
     ciclos(lambda ip: True, lambda ip, idx: {**OK, "if_status": 2 if ip == "127.0.0.12" else 1})
-    assert incidentes() == []
+    assert [tuple(i) for i in incidentes()] == [("OLT-02", "open")]      # a OLT responde; a interface caiu
     assert medicoes("OLT-02")[-1].if_status == 2 and medicoes("POP-A")[-1].if_status == 1
 
 

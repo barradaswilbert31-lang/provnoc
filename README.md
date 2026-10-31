@@ -80,6 +80,16 @@ Os equipamentos contam pelo LLDP quem está ligado em cada porta (LLDP-MIB, lida
 - **CTOs e passivos:** não falam LLDP e mantêm o pai que já têm.
 - **Laboratório:** o agente simulado (`python -m app.snmpsim`) responde à LLDP-MIB com os vizinhos da rede do `seed.py`. Depois de `python -m app.cli lab preparar`, rode `python -m app.cli lldp`.
 
+## Interface caída com o equipamento no ar
+
+Quando o equipamento tem uma interface monitorada (`snmp_if_index`, lida por SNMP) e ela sai de "up" com o equipamento respondendo, os clientes atrás dela ficam sem serviço mesmo com o ping funcionando. O ProvNOC trata isso como falha, com a mesma histerese das quedas.
+
+- **Confirmação:** 3 leituras seguidas fora de "up" declaram a interface caída, e 2 leituras em "up" a dão como de volta. Sem leitura SNMP, nada muda.
+- **Chamado do tipo "interface":** tem a prioridade pelos clientes do ramo, um alerta `interface_caida` e o aviso por Telegram ou e-mail.
+- **Equipamento que cai inteiro:** o mesmo chamado vira queda. Se o equipamento volta e a interface continua caída, o chamado volta a ser de interface.
+- **Correlação e manutenção:** a queda de um equipamento acima absorve o chamado de interface. Valem também a janela de manutenção e o tratamento de oscilação.
+- **Laboratório:** `python -m app.cli lab interface-cair OLT-02` com o agente simulado no ar e `python -m app.cli coletar -n 3`. Para voltar, `lab interface-subir OLT-02`.
+
 ## Manutenção programada
 
 Na tela **Manutenções**, o NOC ou o gestor agenda uma janela: equipamento, início (vazio é agora), duração e motivo. Durante a janela, **o equipamento e tudo abaixo dele não abrem chamado nem mandam aviso**. A coleta continua e registra o estado, as medições e os alertas. Na topologia e no equipamento aparece "em manutenção".

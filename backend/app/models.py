@@ -65,6 +65,10 @@ class Device(Base):
     ok_streak: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     sim_fault: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     snmp_if_index: Mapped[int | None] = mapped_column(Integer)   # interface cujo estado o SNMP lê
+    # interface monitorada caída com o equipamento no ar (com histerese, como o estado)
+    if_caida: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    if_fail_streak: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    if_ok_streak: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
     __table_args__ = (
         CheckConstraint("type IN ('router','pop','olt','cto','switch','radio')", name="ck_devices_type"),
@@ -93,12 +97,15 @@ class Incident(Base):
     merged_into_id: Mapped[int | None] = mapped_column(ForeignKey("incidents.id"))
     # quantas vezes a mesma causa raiz caiu de novo logo depois de resolvida (oscilação)
     reaberturas: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # queda: a causa raiz está fora do ar; interface: está no ar, mas a interface monitorada caiu
+    tipo: Mapped[str] = mapped_column(String(12), default="queda", server_default="queda")
 
     __table_args__ = (
         CheckConstraint(
             "status IN ('open','in_progress','waiting','resolved','closed','merged')",
             name="ck_incidents_status"),
         CheckConstraint("priority IN ('Crítica','Alta','Baixa')", name="ck_incidents_priority"),
+        CheckConstraint("tipo IN ('queda','interface')", name="ck_incidents_tipo"),
         ForeignKeyConstraint(["root_device_id", "provedor_id"], ["devices.id", "devices.provedor_id"],
                              name="fk_incidents_raiz_mesmo_provedor"),
         # no máximo um incidente ativo por causa raiz (deduplicação garantida pelo banco)

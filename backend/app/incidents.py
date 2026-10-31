@@ -1,7 +1,7 @@
 from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Engine
 
-from .correlation import correlate, descendants
+from .correlation import correlate, descendants, priority
 from . import manutencao
 from .notificacoes import enfileirar, link
 from .provedores import principal
@@ -44,7 +44,7 @@ def _sincronizar(engine: Engine, provedor: int) -> list[str]:
         ativos = {
             r.root: r
             for r in conn.execute(text(
-                "SELECT i.id, d.name AS root, i.clients, i.suppressed_count, i.reaberturas "
+                "SELECT i.id, d.name AS root, i.clients, i.suppressed_count, i.reaberturas, i.tipo "
                 "FROM incidents i JOIN devices d ON d.id = i.root_device_id "
                 f"WHERE i.provedor_id = :p AND i.status IN {ATIVOS}"
             ), {"p": provedor}).all()
@@ -59,6 +59,10 @@ def _sincronizar(engine: Engine, provedor: int) -> list[str]:
                 continue
             if root in ativos:
                 alvo = ativos[root].id
+                if ativos[root].tipo == "interface":
+                    conn.execute(text("UPDATE incidents SET tipo = 'queda' WHERE id = :i"), {"i": alvo})
+                    _evento(conn, alvo, f"{root} inteiro caiu: o chamado de interface passa a ser de queda")
+                    resumo.append(f"{codigo(alvo)}: interface virou queda de {root}")
                 if (ativos[root].clients, ativos[root].suppressed_count) != (inc.clients, n_sup):
                     conn.execute(
                         text("UPDATE incidents SET clients=:c, suppressed_count=:s, priority=:p "
@@ -68,29 +72,7 @@ def _sincronizar(engine: Engine, provedor: int) -> list[str]:
                                         f"{n_sup} dependentes suprimidos")
                     resumo.append(f"{codigo(alvo)} atualizado ({inc.clients} clientes)")
             elif (recente := _resolvido_ha_pouco(conn, provedor, root)) is not None:
-                alvo, vezes = recente.id, recente.reaberturas + 1
-                apos = f"{recente.minutos} min" if recente.minutos else "menos de 1 min"
-                conn.execute(
-                    text("UPDATE incidents SET status='open', resolved_at=NULL, reaberturas=:v, clients=:c, "
-                         "suppressed_count=:s, priority=:pr WHERE id=:i"),
-                    {"v": vezes, "c": inc.clients, "s": n_sup, "pr": inc.priority, "i": alvo})
-                _evento(conn, alvo, f"{root} voltou a cair {apos} depois de resolvido: "
-                                    f"chamado reaberto ({vezes}ª reabertura), prioridade {inc.priority}, "
-                                    f"{inc.clients} clientes afetados")
-                if vezes < OSCILANDO_APOS:
-                    enfileirar(conn, provedor, "chamado_reaberto",
-                               f"{codigo(alvo)} reaberto: {root} voltou a cair ({inc.priority})",
-                               f"{root} caiu de novo {apos} depois de voltar. O mesmo chamado foi "
-                               f"reaberto ({vezes}ª vez).\nClientes afetados: {inc.clients}" + link(f"incidente/{alvo}"))
-                elif vezes == OSCILANDO_APOS:
-                    _evento(conn, alvo, f"Equipamento oscilando: {vezes} reaberturas. Os avisos de cada queda e "
-                                        "volta param; confira o enlace, a energia ou a porta.")
-                    enfileirar(conn, provedor, "equipamento_oscilando",
-                               f"{codigo(alvo)}: {root} oscilando ({vezes} reaberturas)",
-                               f"{root} cai e volta repetidamente ({vezes} reaberturas em pouco tempo). Os avisos de "
-                               "cada ida e volta deste chamado param a partir de agora; ele continua no painel."
-                               + link(f"incidente/{alvo}"))
-                resumo.append(f"{codigo(alvo)} reaberto: {root} voltou a cair ({vezes}ª vez)")
+                alvo = _reabrir(conn, provedor, recente, root, "queda", inc.clients, n_sup, inc.priority, resumo)
             else:
                 alvo = conn.execute(
                     text("INSERT INTO incidents (provedor_id, root_device_id, priority, clients, suppressed_count) "
@@ -128,23 +110,98 @@ def _sincronizar(engine: Engine, provedor: int) -> list[str]:
                     unidos.add(a.id)
                     resumo.append(f"{codigo(a.id)} unido ao {codigo(alvo)}")
 
+        # interface monitorada caída com o equipamento no ar: chamado do tipo "interface"
+        interfaces = {r.name: r.snmp_if_index for r in conn.execute(text(
+            "SELECT name, snmp_if_index FROM devices WHERE provedor_id = :p AND if_caida AND status <> 'down' "
+            "ORDER BY name"), {"p": provedor})}
+        for root, idx in interfaces.items():
+            if root in ativos or root in em_manutencao or root not in rede or _ancestral_fora(rede, root):
+                continue                 # já tem chamado, está em manutenção ou uma queda acima já cobre
+            ramo = [root] + descendants(rede, root)
+            clientes = sum(rede[x].clients for x in ramo)
+            pr = priority(clientes)
+            recente = _resolvido_ha_pouco(conn, provedor, root)
+            if recente is not None:
+                _reabrir(conn, provedor, recente, root, "interface", clientes, 0, pr, resumo)
+                continue
+            alvo = conn.execute(
+                text("INSERT INTO incidents (provedor_id, root_device_id, priority, clients, suppressed_count, tipo) "
+                     "SELECT provedor_id, id, :pr, :c, 0, 'interface' FROM devices WHERE provedor_id = :p AND name = :n "
+                     "RETURNING id"), {"pr": pr, "c": clientes, "n": root, "p": provedor}).scalar_one()
+            _evento(conn, alvo, f"Interface {idx} de {root} caída com o equipamento no ar (3 leituras seguidas)")
+            _evento(conn, alvo, f"Chamado aberto: prioridade {pr}, {clientes} clientes atrás da interface")
+            _evento(conn, alvo, "Atribuído ao perfil NOC")
+            enfileirar(conn, provedor, "chamado_aberto",
+                       f"{codigo(alvo)} aberto: interface {idx} de {root} caída ({pr})",
+                       f"{root} responde, mas a interface monitorada ({idx}) está fora do ar.\n"
+                       f"Prioridade: {pr}\nClientes no ramo: {clientes}\nAtribuído ao perfil NOC." + link(f"incidente/{alvo}"))
+            resumo.append(f"{codigo(alvo)} aberto: interface {idx} de {root}, {pr}, {clientes} clientes")
+
         for root, a in ativos.items():
             if root in achados or a.id in unidos:
+                continue
+            if root in interfaces:
+                if a.tipo == "interface":
+                    continue             # a interface continua caída
+                # o equipamento voltou, mas a interface monitorada continua caída
+                conn.execute(text("UPDATE incidents SET tipo = 'interface' WHERE id = :i"), {"i": a.id})
+                _evento(conn, a.id, f"{root} voltou a responder, mas a interface {interfaces[root]} continua caída")
+                resumo.append(f"{codigo(a.id)}: {root} voltou, interface ainda caída")
                 continue
             conn.execute(
                 text("UPDATE incidents SET status='resolved', resolved_at=now() WHERE id=:i"),
                 {"i": a.id})
-            _evento(conn, a.id, f"{root} voltou a responder; incidente resolvido "
-                                "(aguarda confirmação do técnico)")
+            _evento(conn, a.id, (f"A interface de {root} voltou" if a.tipo == "interface" else
+                                 f"{root} voltou a responder") + "; incidente resolvido (aguarda confirmação do técnico)")
             if a.reaberturas >= OSCILANDO_APOS:
                 resumo.append(f"{codigo(a.id)} resolvido (oscilando: sem aviso)")
                 continue
-            enfileirar(conn, provedor, "chamado_resolvido", f"{codigo(a.id)} resolvido: {root} voltou",
+            enfileirar(conn, provedor, "chamado_resolvido",
+                       f"{codigo(a.id)} resolvido: " + (f"interface de {root} voltou" if a.tipo == "interface"
+                                                        else f"{root} voltou"),
                        f"{root} voltou a responder. O chamado foi para Resolvido e aguarda a confirmação "
                        f"do técnico para ser fechado ({a.clients} clientes tinham sido afetados)."
                        + link(f"incidente/{a.id}"))
             resumo.append(f"{codigo(a.id)} resolvido")
     return resumo
+
+
+def _ancestral_fora(rede, nome: str) -> bool:
+    pai, vistos = rede[nome].parent, set()
+    while pai and pai in rede and pai not in vistos:
+        if rede[pai].status == "down":
+            return True
+        vistos.add(pai)
+        pai = rede[pai].parent
+    return False
+
+
+def _reabrir(conn, provedor: int, recente, root: str, tipo: str, clientes: int, n_sup: int, pr: str,
+             resumo: list[str]) -> int:
+    """Reabre o chamado resolvido há pouco (oscilação): conta a reabertura e, na OSCILANDO_APOS,
+    avisa uma vez que o equipamento está oscilando."""
+    alvo, vezes = recente.id, recente.reaberturas + 1
+    apos = f"{recente.minutos} min" if recente.minutos else "menos de 1 min"
+    o_que = f"{root} voltou a cair" if tipo == "queda" else f"a interface de {root} voltou a cair"
+    conn.execute(
+        text("UPDATE incidents SET status='open', resolved_at=NULL, reaberturas=:v, clients=:c, "
+             "suppressed_count=:s, priority=:pr, tipo=:t WHERE id=:i"),
+        {"v": vezes, "c": clientes, "s": n_sup, "pr": pr, "t": tipo, "i": alvo})
+    _evento(conn, alvo, f"{o_que[0].upper() + o_que[1:]} {apos} depois de resolvido: chamado reaberto "
+                        f"({vezes}ª reabertura), prioridade {pr}, {clientes} clientes afetados")
+    if vezes < OSCILANDO_APOS:
+        enfileirar(conn, provedor, "chamado_reaberto", f"{codigo(alvo)} reaberto: {o_que} ({pr})",
+                   f"{o_que[0].upper() + o_que[1:]} {apos} depois de voltar. O mesmo chamado foi reaberto "
+                   f"({vezes}ª vez).\nClientes afetados: {clientes}" + link(f"incidente/{alvo}"))
+    elif vezes == OSCILANDO_APOS:
+        _evento(conn, alvo, f"Equipamento oscilando: {vezes} reaberturas. Os avisos de cada queda e "
+                            "volta param; confira o enlace, a energia ou a porta.")
+        enfileirar(conn, provedor, "equipamento_oscilando", f"{codigo(alvo)}: {root} oscilando ({vezes} reaberturas)",
+                   f"{root} cai e volta repetidamente ({vezes} reaberturas em pouco tempo). Os avisos de "
+                   "cada ida e volta deste chamado param a partir de agora; ele continua no painel."
+                   + link(f"incidente/{alvo}"))
+    resumo.append(f"{codigo(alvo)} reaberto: {o_que} ({vezes}ª vez)")
+    return alvo
 
 
 def _resolvido_ha_pouco(conn, provedor: int, root: str):
@@ -161,7 +218,7 @@ def listar(engine: Engine, provedor: int | None = None):
     with engine.connect() as conn:
         return conn.execute(text(
             "SELECT i.id, d.name AS root, i.status, i.priority, i.clients, i.suppressed_count, i.assigned_to, "
-            "i.reaberturas "
+            "i.reaberturas, i.tipo "
             "FROM incidents i JOIN devices d ON d.id = i.root_device_id WHERE i.provedor_id = :p ORDER BY i.id"
         ), {"p": provedor or principal(conn)}).all()
 
