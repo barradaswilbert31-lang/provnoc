@@ -283,10 +283,13 @@ def walk(ip: str, base: str, credencial, porta: int = 161, timeout: float = 1.0,
     atual = base
     while len(linhas) < limite:
         valores, _ = get(ip, [atual], credencial, porta, timeout, tentativas, GET_NEXT)
-        if len(valores) != 1:
-            raise SnmpError("resposta do GETNEXT com número errado de variáveis")
-        (proximo, valor), = valores.items()
-        if not dentro(proximo, base) or _arcos(proximo) <= _arcos(atual):
+        # pedimos uma variável; o RouterOS (7.16), no fim de uma tabela, devolve o próprio OID vazio
+        # e mais o próximo objeto da MIB: vale a primeira que avança
+        seguinte = next(((o, v) for o, v in valores.items() if _arcos(o) > _arcos(atual)), None)
+        if seguinte is None:
+            break
+        proximo, valor = seguinte
+        if not dentro(proximo, base):
             break
         linhas.append((proximo, valor))
         atual = proximo

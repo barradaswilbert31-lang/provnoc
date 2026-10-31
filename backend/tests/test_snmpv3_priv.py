@@ -82,6 +82,22 @@ def test_pdu_vai_cifrado_e_volta_igual():
 
 
 @precisa_aes
+def test_enchimento_no_fim_como_o_routeros_e_ignorado():
+    """O RouterOS 7 completa o bloco depois do ScopedPDU (ex.: 7 bytes 0x05). O net-snmp ignora;
+    aqui também, até um bloco do AES. Mais que isso continua sendo erro de decifragem."""
+    escopo = snmp.tlv(snmp.SEQUENCIA, snmp.tlv(snmp.OCTETS, ENGINE) + snmp.tlv(snmp.OCTETS, b"")
+                      + snmpv3.pdu_get(7, [snmp.SYS_NAME]))
+    chave, sal = snmpv3.chave_priv(USUARIO, ENGINE), b"\x09" * 8
+
+    def mensagem(sobra):
+        return {"boots": 3, "tempo": 1000, "priv": sal,
+                "cifrado": snmpv3.aes_cfb(chave, 3, 1000, sal, escopo + sobra, cifrar=True)}
+    assert snmpv3.decifrar(mensagem(b"\x05" * 7), chave)["request_id"] == 7
+    with pytest.raises(snmp.SnmpError, match="decifragem"):
+        snmpv3.decifrar(mensagem(b"\x05" * 17), chave)
+
+
+@precisa_aes
 def test_sal_diferente_muda_o_texto_cifrado():
     a, _ = _pedido([snmp.SYS_UPTIME], b"\x01" * 8)
     b, _ = _pedido([snmp.SYS_UPTIME], b"\x02" * 8)

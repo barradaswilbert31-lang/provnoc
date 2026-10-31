@@ -32,6 +32,7 @@ MODELO_USM = 3
 MAX_TAMANHO = 65507
 JANELA = 150          # segundos de tolerância do relógio do agente (RFC 3414, 3.2)
 MAX_INT31 = 2**31 - 1
+MAX_ENCHIMENTO = 16   # bytes depois do ScopedPDU decifrado aceitos (o RouterOS 7 completa o bloco)
 
 USM_STATS = "1.3.6.1.6.3.15.1.1."
 ERROS_REPORT = {
@@ -219,8 +220,14 @@ def decifrar(msg: dict, chave_aes: bytes) -> dict:
     if len(msg["priv"]) != 8:
         raise SnmpError("msgPrivacyParameters precisa ter 8 bytes")
     claro = aes_cfb(chave_aes, msg["boots"], msg["tempo"], msg["priv"], msg["cifrado"], cifrar=False)
-    t, a, b = _tlv(claro, 0, len(claro))
-    if t != SEQUENCIA or b != len(claro):
+    try:
+        t, a, b = _tlv(claro, 0, len(claro))
+    except SnmpError:
+        t = b = None
+    # O AES-CFB não tem enchimento (RFC 3826), mas o RouterOS 7 completa o último bloco como no DES;
+    # o net-snmp ignora essas sobras, e aqui também (no máximo um bloco). A mensagem inteira já teve a
+    # assinatura conferida antes, então os bytes a mais não abrem espaço para adulteração.
+    if t != SEQUENCIA or b is None or len(claro) - b > MAX_ENCHIMENTO:
         raise SnmpError("erro de decifragem (chave de privacidade errada?)")
     return {**msg, **ler_scoped(claro, a, b)}
 
