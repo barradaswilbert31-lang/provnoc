@@ -19,7 +19,7 @@ from .db import engine
 from .incidents import _evento, codigo, historico, listar, metricas, sync_incidents
 from .repository import load_rede, restore_all, save_status
 from .security import DUMMY_HASH, create_token, criar_desafio, hash_password, ler_desafio, verify_password
-from . import backup, lldp, notificacoes, provedores, totp
+from . import backup, erp, lldp, notificacoes, provedores, totp
 import json
 from .cycle import DOWN_AFTER, inject_fault, repair_fault, run_cycle, streaks
 from .topology_import import (DesfazerRecusado, ImportacaoInexistente, ImportacaoInvalida,
@@ -147,7 +147,7 @@ def _validar_senha_nova(nova: str, username: str) -> None:
 
 class Importacao(BaseModel):
     conteudo: str = Field(min_length=1, max_length=262144)
-    origem: Literal["csv", "zabbix", "lldp"] = "csv"   # só para a auditoria
+    origem: Literal["csv", "zabbix", "lldp", "erp"] = "csv"   # só para a auditoria
 
 
 def _lista(provedor: int) -> list[dict]:
@@ -866,6 +866,33 @@ def previa_do_zabbix(request: Request, user: Usuario = Depends(exigir("noc", "ge
         raise HTTPException(502, f"Não foi possível ler o Zabbix: {e}")
     return {"conteudo": conteudo, "ignorados": ignorados, "hosts": len(hosts),
             "previa": previa(engine, conteudo, user.provedor_id)}
+
+
+class RelatorioErp(BaseModel):
+    conteudo: str = Field(min_length=1, max_length=erp.MAX_CARACTERES)
+    coluna_cto: str | None = Field(None, max_length=100)
+    coluna_situacao: str | None = Field(None, max_length=100)
+
+
+@app.post("/topology/import/erp/preview")
+def previa_do_erp(body: RelatorioErp, user: Usuario = Depends(exigir("noc", "gestor"))):
+    """Soma os clientes por CTO do relatório exportado pelo ERP e analisa, sem gravar. Só as
+    contagens saem daqui: o relatório (nomes, CPF, endereços) não é gravado em lugar nenhum.
+    A gravação usa /topology/import (origem "erp")."""
+    try:
+        rel = erp.ler_relatorio(body.conteudo, body.coluna_cto, body.coluna_situacao)
+    except erp.RelatorioInvalido as e:
+        raise HTTPException(422, str(e))
+    with engine.connect() as conn:
+        existentes = carregar_existentes(conn, user.provedor_id)
+    sugestao = erp.sugerir(rel, existentes)
+    if not sugestao["casadas"]:
+        exemplos = ", ".join(list(rel["contagem"])[:5]) or "nenhuma"
+        raise HTTPException(422, f"Nenhuma CTO do relatório existe no sistema (no relatório: {exemplos}). "
+                                 "Confira a coluna escolhida ou cadastre as CTOs antes.")
+    resumo = {k: v for k, v in rel.items() if k != "contagem"}
+    return {**resumo, "ctos_no_relatorio": len(rel["contagem"]), **sugestao,
+            "previa": previa(engine, sugestao["conteudo"], user.provedor_id)}
 
 
 class PedidoLldp(BaseModel):

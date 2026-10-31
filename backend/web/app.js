@@ -902,6 +902,82 @@ const EXEMPLO = "nome;tipo;pai;ip;clientes\nOLT-04;olt;POP-B;127.0.0.14;\nCTO-13
 const ACAO = { criar: ["Criar", "ok"], atualizar: ["Atualizar", "info"],
                igual: ["Sem mudança", "mute"], erro: ["Erro", "bad"] };
 
+// lê um arquivo de texto em UTF-8 e, se vier do Excel em ANSI, de novo em windows-1252
+function lerTexto(arquivo, feito) {
+  const leitor = new FileReader();
+  leitor.onload = () => {
+    if (String(leitor.result).includes("\uFFFD")) {
+      const l2 = new FileReader();
+      l2.onload = () => feito(String(l2.result));
+      l2.readAsText(arquivo, "windows-1252");
+      return;
+    }
+    feito(String(leitor.result));
+  };
+  leitor.readAsText(arquivo, "utf-8");
+}
+
+// relatório de clientes do ERP: fica só na memória da tela; o que vai para a caixa de texto é o CSV
+// com as contagens (sem nomes, CPF ou endereços)
+async function analisarErp() {
+  try {
+    const r = await api("/topology/import/erp/preview", { method: "POST", json: {
+      conteudo: state.erpTexto, coluna_cto: state.erpCto || null, coluna_situacao: state.erpSituacao || null } });
+    state.csv = r.conteudo;
+    state.previa = r.previa;
+    state.origem = "erp";
+    state.ignorados = null;
+    state.erp = r;
+    toast(r.clientes + " cliente(s) em " + r.casadas + " CTO(s) do relatório.", "ok");
+  } catch (e) { state.erp = null; toast(e.message); }
+  await desenhar();
+}
+
+function painelErp() {
+  const ler = ev => {
+    const arq = ev.target.files[0];
+    if (!arq) return;
+    if (arq.size > 5 * 1024 * 1024) { toast("O relatório passa de 5 MB."); return; }
+    lerTexto(arq, txt => {
+      state.erpTexto = txt;
+      const primeira = txt.replace(/^\uFEFF/, "").split(/\r?\n/)[0] || "";
+      const sep = [";", ",", "\t"].reduce((a, b) => (primeira.split(b).length > primeira.split(a).length ? b : a));
+      state.erpColunas = primeira.split(sep).map(c => c.replace(/^"|"$/g, "").trim()).filter(Boolean);
+      state.erpCto = "";
+      state.erpSituacao = "";
+      analisarErp();
+    });
+  };
+  const opcoes = (atual, extra) => [...extra, ...(state.erpColunas || []).map(c => [c, c])]
+    .map(([v, t]) => h("option", { value: v, selected: v === atual ? "" : false }, t));
+  const escolher = (chave, rotulo, id, extra) => h("label", { for: id }, rotulo,
+    h("select", { id, onchange: ev => { state[chave] = ev.target.value; analisarErp(); } }, opcoes(state[chave] || "", extra)));
+  return h("div", { class: "erp" },
+    h("strong", {}, "Clientes por CTO, do relatório do ERP"),
+    h("p", { class: "muted" }, "Escolha o relatório de clientes que o seu ERP exporta em CSV (IXC, MK-Auth, SGP ou planilha), com a caixa (CTO) de cada cliente. O ProvNOC soma os clientes ativos por CTO e só atualiza a coluna clientes. Nomes, CPF e endereços do relatório não são enviados para o banco nem guardados."),
+    h("div", { class: "actions" },
+      h("input", { type: "file", accept: ".csv,.txt,text/csv,text/plain", "aria-label": "Relatório de clientes do ERP", onchange: ler }),
+      state.erpTexto ? h("span", { class: "muted" }, "Relatório carregado na tela" + (state.erp ? ": " + state.erp.linhas + " linha(s)" : "")) : null),
+    state.erpTexto ? h("div", { class: "form" },
+      escolher("erpCto", "Coluna da CTO", "erp-cto", [["", "Automático"]]),
+      escolher("erpSituacao", "Coluna da situação", "erp-situacao", [["", "Automático"], ["-", "Não filtrar (contar todos)"]])) : null);
+}
+
+function avisosErp(r, aviso) {
+  return [
+    aviso("info", "info", "Relatório: " + r.linhas + " linha(s); " + r.clientes + " cliente(s) em " + r.casadas
+      + " CTO(s) do sistema. Coluna da CTO: " + r.coluna_cto + (r.coluna_situacao ? "; situação: " + r.coluna_situacao
+      + " (" + r.inativos + " não ativo(s) não contaram)" : "; sem coluna de situação (todos contaram)")
+      + (r.sem_cto ? "; " + r.sem_cto + " sem CTO" : "") + "."),
+    r.desconhecidas.length ? h("div", { class: "notice warn" }, icone("alerta"), h("div", {},
+      h("strong", {}, r.desconhecidas.length + " CTO(s) do relatório não existem no sistema (ficam de fora):"),
+      h("div", {}, r.desconhecidas.slice(0, 30).map(d => d.cto + " (" + d.clientes + ")").join(", ")))) : null,
+    r.ambiguas.length ? aviso("warn", "alerta", "Nome ambíguo, não importado: " + r.ambiguas.map(a => a.cto + " → " + a.equipamentos.join(" ou ")).join("; ") + ".") : null,
+    r.ctos_fora_do_relatorio.length ? aviso("warn", "alerta", r.ctos_fora_do_relatorio.length + " CTO(s) do sistema não aparecem no relatório e não mudam: "
+      + r.ctos_fora_do_relatorio.slice(0, 20).join(", ") + (r.ctos_fora_do_relatorio.length > 20 ? "…" : "") + ".") : null,
+  ];
+}
+
 function lerArquivo(arquivo) {
   if (arquivo.size > 262144) { toast("O arquivo passa de 256 KB."); return; }
   const aplicar = txt => { state.csv = txt; state.previa = null; state.origem = "csv"; state.ignorados = null; desenhar(); };
@@ -1041,6 +1117,7 @@ async function telaImportar() {
         state.origem = "csv";
         state.ignorados = null;
         state.lldp = null;
+        state.erp = state.erpTexto = state.erpColunas = null;
         location.hash = "#/topologia";
       } catch (e) { toast(e.message); state.previa = null; desenhar(); }
     } }, icone("check"), "Confirmar importação");
@@ -1060,7 +1137,8 @@ async function telaImportar() {
         ? h("div", { class: "notice warn" }, icone("alerta"), h("div", {},
             h("strong", {}, state.ignorados.length + " host(s) do Zabbix ficaram de fora:"),
             state.ignorados.map(i => h("div", {}, i.host + ": " + i.motivo)))) : null,
-      state.origem === "lldp" && state.lldp ? avisosLldp(state.lldp, aviso) : null),
+      state.origem === "lldp" && state.lldp ? avisosLldp(state.lldp, aviso) : null,
+      state.origem === "erp" && state.erp ? avisosErp(state.erp, aviso) : null),
     p.linhas.length ? h("div", { class: "tabela-caixa" }, tabelaPrevia(p)) : null) : null;
   return shell("Importar topologia", "Cadastre equipamentos por CSV, com análise antes de gravar", [], [
     h("div", { class: "card" }, passo("1", "Arquivo"),
@@ -1073,6 +1151,7 @@ async function telaImportar() {
       h("div", { class: "actions secao" }, arquivo,
         botao("Usar exemplo", () => { state.csv = EXEMPLO; state.previa = null; state.origem = "csv"; state.ignorados = null; desenhar(); }, "ghost", "arquivo"),
         buscarZabbix, sugerirLldp ? raizLldp : null, sugerirLldp),
+      painelErp(),
       area,
       h("div", { class: "actions" }, analisar, confirmar)),
     analise,
@@ -1533,6 +1612,7 @@ async function desenhar(silencioso = false) {
       if (nome !== "usuarios") { state.redefinir = null; state.remover2fa = null; }
       if (nome !== "conta") { state.config2fa = null; state.codigosRec = null; }   // segredo e códigos não ficam na memória
       if (nome !== "notificacoes") state.destino = null;
+      if (nome !== "importar") { state.erpTexto = state.erpColunas = state.erp = null; }   // o relatório não fica na memória
       const tela = await telaPorRota(nome, arg);
       if (minha === sequencia) {
         raiz.replaceChildren(tela);

@@ -80,6 +80,18 @@ Os equipamentos contam pelo LLDP quem está ligado em cada porta (LLDP-MIB, lida
 - **CTOs e passivos:** não falam LLDP e mantêm o pai que já têm.
 - **Laboratório:** o agente simulado (`python -m app.snmpsim`) responde à LLDP-MIB com os vizinhos da rede do `seed.py`. Depois de `python -m app.cli lab preparar`, rode `python -m app.cli lldp`.
 
+## Clientes por CTO pelo relatório do ERP
+
+O número de clientes de cada CTO vem do relatório que o ERP exporta: IXC Soft, MK-Auth, SGP ou uma planilha. Qualquer CSV com uma linha por cliente e a caixa (CTO) de cada um serve. Em **Importar topologia**, escolha o arquivo: o ProvNOC soma os clientes por CTO e monta um CSV só com `nome, tipo, pai, clientes`, que passa pela mesma análise, com prévia, tudo ou nada, auditoria e desfazer.
+
+- **Colunas:** a da CTO (por exemplo "Caixa FTTH", "CTO" ou "Caixa") e a da situação ("Situação" ou "Status") são achadas sozinhas, sem diferenciar acento ou maiúscula. Também dá para escolhê-las na tela.
+- **Situação:** só os clientes ativos contam ("Ativo", "Liberado", "S"...). Há a opção de contar todos.
+- **Nomes de CTO:** "CTO 05", "cto-5" e "CTO_05" são a mesma caixa.
+- **O que fica de fora:** CTOs do relatório que não existem no sistema são listadas e ficam de fora. Um nome que casa com dois equipamentos não é adivinhado. CTOs do sistema que não aparecem no relatório não mudam.
+- **LGPD:** o relatório traz nomes, CPF e endereços, mas só as contagens são usadas. O arquivo é lido em memória e nada pessoal é gravado no banco, no histórico de importações ou na auditoria.
+- **Arquivo:** até 5 MB e 200 mil linhas, com separador `;`, `,` ou tabulação. Arquivos salvos pelo Excel em ANSI (windows-1252) também são lidos.
+- **Por que não pela API do ERP:** sem acesso a uma API real não dá para confirmar os campos de cada fornecedor. O relatório funciona com qualquer ERP hoje. O conector por API fica para quando um provedor liberar um acesso de teste.
+
 ## Notificações (Telegram e e-mail)
 
 Avisos de **chamado aberto** e **resolvido**, **coletor sem sinal** e **de volta**, e **backup que falhou**. Cada aviso é gravado numa fila no banco, na mesma transação do evento, e o agendador envia a fila a cada ciclo: uma rede lenta não atrasa a coleta e nenhum aviso se perde se a API reiniciar ou a internet cair. Um canal que já entregou não recebe de novo na nova tentativa; depois de 5 tentativas o aviso fica como "falhou".
