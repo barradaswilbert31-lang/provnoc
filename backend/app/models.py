@@ -240,3 +240,24 @@ class Notificacao(Base):
     __table_args__ = (
         CheckConstraint("estado IN ('pendente','enviada','falhou','sem_canal')", name="ck_notificacoes_estado"),
     )
+
+
+class LldpVizinho(Base):
+    """O que um equipamento contou pelo LLDP na última leitura (uma linha por vizinho; uma linha
+    com vizinho vazio quando ele não viu ninguém). Base da sugestão de topologia."""
+    __tablename__ = "lldp_vizinhos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    provedor_id: Mapped[int] = _provedor()
+    device_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    porta_local: Mapped[str] = mapped_column(String(64))
+    vizinho: Mapped[str] = mapped_column(String(100))         # lldpRemSysName
+    porta_vizinho: Mapped[str | None] = mapped_column(String(64))
+    ip_vizinho: Mapped[str | None] = mapped_column(INET)
+    origem: Mapped[str] = mapped_column(String(40))           # "local" ou "coletor <nome>"
+    coletado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        ForeignKeyConstraint(["device_id", "provedor_id"], ["devices.id", "devices.provedor_id"],
+                             name="fk_lldp_equipamento_mesmo_provedor", ondelete="CASCADE"),
+    )

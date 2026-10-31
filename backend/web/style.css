@@ -423,6 +423,7 @@ textarea { line-height: 1.5; }
 .copiavel > .btn { flex: none; align-self: flex-start; }
 .destaque-card > p.muted { margin-top: 14px; max-width: 80ch; }
 .form-acao { padding-top: 25px; }
+.campo-curto { width: 11rem; max-width: 100%; }
 
 /* ---------- minha conta ---------- */
 a.me-id { text-decoration: none; color: inherit; border-radius: 10px; padding: 6px; margin: 0 -2px;

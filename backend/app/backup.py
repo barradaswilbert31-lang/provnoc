@@ -26,7 +26,7 @@ FORMATO = "provnoc-backup-1"
 PREFIXO = "provnoc-"
 # ordem das chaves estrangeiras: quem é referenciado vem antes
 TABELAS = ["alembic_version", "provedores", "users", "devices", "collectors", "incidents", "incident_events",
-           "alerts", "measurements", "topology_imports", "audit_log", "notificacoes"]
+           "alerts", "measurements", "topology_imports", "audit_log", "notificacoes", "lldp_vizinhos"]
 _NOME = re.compile(r"provnoc-\d{8}-\d{6}(-\d+)?\.zip")
 
 

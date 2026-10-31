@@ -9,6 +9,8 @@ import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
+from ipaddress import IPv4Address
+
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
@@ -65,6 +67,32 @@ class Item(BaseModel):
 class Lote(BaseModel):
     sent_at: datetime
     items: list[Item] = Field(default_factory=list, max_length=2000)
+
+
+class VizinhoLldp(BaseModel):
+    porta_local: str = Field(max_length=64)
+    vizinho: str = Field(min_length=1, max_length=100)
+    porta_vizinho: str | None = Field(None, max_length=64)
+    ip_vizinho: IPv4Address | None = None
+
+
+class EquipamentoLldp(BaseModel):
+    device: str = Field(min_length=1, max_length=100)
+    vizinhos: list[VizinhoLldp] = Field(default_factory=list, max_length=200)
+
+
+class LoteLldp(BaseModel):
+    """O que o coletor leu pelo LLDP em cada equipamento (seção 6.7 do documento técnico)."""
+    sent_at: datetime
+    equipamentos: list[EquipamentoLldp] = Field(default_factory=list, max_length=2000)
+
+
+def receber_lldp(engine: Engine, coletor: "Coletor", lote: LoteLldp) -> dict:
+    from .lldp import gravar
+    leituras = {e.device: [{**v.model_dump(), "ip_vizinho": str(v.ip_vizinho) if v.ip_vizinho else None}
+                           for v in e.vizinhos] for e in lote.equipamentos}
+    gravados, ignorados = gravar(engine, coletor.provedor_id, leituras, f"coletor {coletor.name}")
+    return {"gravados": gravados, "ignorados": ignorados[:50]}
 
 
 # ---------- tokens ----------

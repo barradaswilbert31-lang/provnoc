@@ -64,6 +64,22 @@ O IP vem da interface principal do host (SNMP de preferência). Tag ausente não
 
 No Zabbix, crie um token de API (Usuários → Tokens de API) para um usuário com permissão só de leitura nos grupos que interessam. `ZABBIX_GROUP` limita a leitura a um grupo; `ZABBIX_CA_FILE` aceita um certificado próprio. `http://` só é aceito para localhost.
 
+## Descoberta de topologia por LLDP
+
+Os equipamentos contam pelo LLDP quem está ligado em cada porta (LLDP-MIB, lida por SNMP com walk). A plataforma junta o que todos contaram e, a partir da **raiz** (o roteador de borda), sugere o pai de cada equipamento: o vizinho mais perto da raiz. A sugestão passa pela mesma análise da importação, com prévia, tudo ou nada, auditoria e desfazer.
+
+- **Leitura:**
+  - o agente coletor lê os vizinhos no primeiro ciclo e depois a cada `PROVNOC_LLDP_HORAS` (6, padrão; 0 desliga);
+  - na hora: `python -m app.agente --env agente.env --lldp`;
+  - na plataforma, com o SNMP do `.env`: `python -m app.cli lldp` (mostra também a sugestão).
+- **Tela:** em **Importar topologia**, o botão **Sugerir pelo LLDP** traz o CSV sugerido e a análise. Se houver mais de uma raiz possível, informe-a no campo ao lado.
+- **Confiança das ligações:** "alta" quando os dois lados se enxergam e "média" quando só um lado contou.
+- **Caminhos redundantes:** um anel ou dois uplinks aparecem para conferência, com o pai escolhido.
+- **Vizinhos sem cadastro:** aparecem na lista, mas não são criados (o tipo não vem no LLDP); cadastre-os por CSV.
+- **Reconhecimento:** o vizinho é reconhecido pelo nome (lldpRemSysName) ou pelo endereço de gerência.
+- **CTOs e passivos:** não falam LLDP e mantêm o pai que já têm.
+- **Laboratório:** o agente simulado (`python -m app.snmpsim`) responde à LLDP-MIB com os vizinhos da rede do `seed.py`. Depois de `python -m app.cli lab preparar`, rode `python -m app.cli lldp`.
+
 ## Notificações (Telegram e e-mail)
 
 Avisos de **chamado aberto** e **resolvido**, **coletor sem sinal** e **de volta**, e **backup que falhou**. Cada aviso é gravado numa fila no banco, na mesma transação do evento, e o agendador envia a fila a cada ciclo: uma rede lenta não atrasa a coleta e nenhum aviso se perde se a API reiniciar ou a internet cair. Um canal que já entregou não recebe de novo na nova tentativa; depois de 5 tentativas o aviso fica como "falhou".
