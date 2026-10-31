@@ -1,5 +1,7 @@
 # ProvNOC
 
+[![Testes](https://github.com/barradaswilbert31-lang/provnoc/actions/workflows/testes.yml/badge.svg)](https://github.com/barradaswilbert31-lang/provnoc/actions/workflows/testes.yml)
+
 Plataforma web de monitoramento, topologia e chamados para provedores de internet.
 
 ## Links
@@ -187,6 +189,18 @@ O que a implantação garante:
 - **Coletores remotos:** apontam para `https://DOMINIO`, com certificado público, sem `PROVNOC_CA_FILE`.
 - **Teste local:** com `DOMINIO=localhost` (e `HTTP_PORT`/`HTTPS_PORT`, se 80 e 443 estiverem ocupadas), o Caddy usa uma autoridade própria. O certificado dela fica em `/data/caddy/pki/authorities/local/root.crt`, no contêiner do Caddy.
 - **Separação:** o projeto se chama `provnoc-producao`, separado do `docker-compose.yml` de desenvolvimento.
+
+## Testes automáticos (GitHub Actions)
+
+A cada push na `main` e a cada pull request, o GitHub roda a suíte inteira (`.github/workflows/testes.yml`) num Ubuntu com PostgreSQL 16:
+
+1. instala as dependências (com a `cryptography`, que no Linux instala normalmente);
+2. aplica as migrações e confere com `alembic check` que o modelo bate com o banco;
+3. carrega a rede simulada;
+4. sobe um `snmpd` do net-snmp com usuários SNMPv3 autenticados e um que exige criptografia;
+5. roda o `pytest`.
+
+Lá rodam também os testes que no Windows de desenvolvimento são pulados: o SNMPv3 cifrado, o net-snmp real e o certificado do coletor. Só o Zabbix real fica de fora. O selo no topo deste README mostra o resultado da `main`.
 
 ## Sessão e HTTPS
 
