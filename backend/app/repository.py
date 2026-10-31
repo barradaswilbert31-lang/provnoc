@@ -32,11 +32,12 @@ def save_status(engine: Engine, rede: Rede, provedor: int | None = None) -> None
 
 
 def restore_all(engine: Engine, provedor: int | None = None) -> None:
-    """Volta os equipamentos para 'up' e apaga falhas, contadores, medições e alertas.
-    Com provedor, só os dele (a simulação pela tela); sem, os de todos (testes e laboratório)."""
-    filtro = "provedor_id = :p" if provedor else "true"
+    """Volta os equipamentos do provedor para 'up' e apaga falhas, contadores, medições e alertas.
+    Sem provedor, o da plataforma (terminal, laboratório e testes)."""
+    filtro = "provedor_id = :p"
     dos_equipamentos = f"device_id IN (SELECT id FROM devices WHERE {filtro})"
     with engine.begin() as conn:
+        provedor = provedor or principal(conn)
         conn.execute(text(f"UPDATE devices SET status = 'up', status_since = now() "
                           f"WHERE status <> 'up' AND {filtro}"), {"p": provedor})
         conn.execute(text("UPDATE devices SET fail_streak = 0, ok_streak = 0, sim_fault = false "
@@ -46,6 +47,12 @@ def restore_all(engine: Engine, provedor: int | None = None) -> None:
         conn.execute(text(f"DELETE FROM measurements WHERE {dos_equipamentos}"), {"p": provedor})
 
 
-def provedores_do_ciclo(engine: Engine, provedor: int | None) -> list[int]:
-    """Um provedor só, ou todos os ativos (o agendador roda o ciclo da plataforma inteira)."""
-    return [provedor] if provedor else ativos(engine)
+TODOS = "todos"   # o agendador roda o ciclo de cada provedor ativo
+
+
+def provedores_do_ciclo(engine: Engine, provedor: int | str | None) -> list[int]:
+    """TODOS: cada provedor ativo. Sem provedor: o da plataforma (terminal e testes),
+    a mesma regra das outras funções."""
+    if provedor == TODOS:
+        return ativos(engine)
+    return [provedor or principal(engine)]

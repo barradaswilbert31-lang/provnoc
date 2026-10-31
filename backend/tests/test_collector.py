@@ -39,6 +39,9 @@ def banco():
 
 
 def contar(tabela, onde=""):
+    """Conta só as linhas do provedor da plataforma (o banco de desenvolvimento pode ter outros)."""
+    da_plataforma = "device_id IN (SELECT id FROM devices WHERE provedor_id = (SELECT id FROM provedores WHERE plataforma))"
+    onde = f"{onde} AND {da_plataforma}" if onde else f"WHERE {da_plataforma}"
     with engine.connect() as conn:
         return conn.execute(text(f"SELECT count(*) FROM {tabela} {onde}")).scalar_one()
 
@@ -130,7 +133,7 @@ def test_ciclo_descartado_quando_nada_responde(banco):
 
 def test_sem_enderecos_nao_coleta(banco):
     with engine.begin() as conn:
-        conn.execute(text("UPDATE devices SET ip = NULL"))
+        conn.execute(text("UPDATE devices SET ip = NULL WHERE provedor_id = (SELECT id FROM provedores WHERE plataforma)"))
     resumo = collect_cycle(engine, responde)
     assert "Nenhum equipamento com IP" in resumo[0]
     assert contar("measurements") == 0

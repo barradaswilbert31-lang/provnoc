@@ -33,7 +33,7 @@ def banco():
 def estado(nome):
     with engine.connect() as conn:
         return conn.execute(text(
-            "SELECT status, fail_streak, ok_streak FROM devices WHERE name = :n"),
+            "SELECT status, fail_streak, ok_streak FROM devices WHERE provedor_id = (SELECT id FROM provedores WHERE plataforma) AND name = :n"),
             {"n": nome}).one()
 
 

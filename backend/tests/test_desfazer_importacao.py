@@ -33,12 +33,12 @@ def banco():
     yield foto
     # devolve a rede simulada exatamente como estava, mesmo se o teste falhou no meio
     with engine.begin() as conn:
-        conn.execute(text("DELETE FROM alerts WHERE device_id IN (SELECT id FROM devices WHERE name LIKE 'IMP-%')"))
+        conn.execute(text("DELETE FROM alerts WHERE device_id IN (SELECT id FROM devices WHERE provedor_id = (SELECT id FROM provedores WHERE plataforma) AND name LIKE 'IMP-%')"))
         for nome, a in foto.items():
             conn.execute(text("UPDATE devices SET type = :t, ip = CAST(:ip AS inet), clients = :c, "
-                              "parent_id = (SELECT id FROM devices WHERE name = :p) WHERE name = :n"),
+                              "parent_id = (SELECT id FROM devices WHERE provedor_id = (SELECT id FROM provedores WHERE plataforma) AND name = :p) WHERE provedor_id = (SELECT id FROM provedores WHERE plataforma) AND name = :n"),
                          {"t": a["type"], "ip": a["ip"], "c": a["clients"], "p": a["parent"], "n": nome})
-        conn.execute(text("DELETE FROM devices WHERE name LIKE 'IMP-%'"))
+        conn.execute(text("DELETE FROM devices WHERE provedor_id = (SELECT id FROM provedores WHERE plataforma) AND name LIKE 'IMP-%'"))
         conn.execute(text("DELETE FROM topology_imports WHERE id > :u"), {"u": ultimo})
     restore_all(engine)
     assert topologia() == foto
@@ -86,7 +86,7 @@ def test_so_a_ultima_importacao_pode_ser_desfeita(banco):
 def test_mudanca_depois_da_importacao_bloqueia(banco):
     r = importar(engine, NOVO)
     with engine.begin() as conn:   # como o "lab derrubar", que troca o IP
-        conn.execute(text("UPDATE devices SET ip = '192.0.2.50' WHERE name = 'IMP-OLT'"))
+        conn.execute(text("UPDATE devices SET ip = '192.0.2.50' WHERE provedor_id = (SELECT id FROM provedores WHERE plataforma) AND name = 'IMP-OLT'"))
     with pytest.raises(DesfazerRecusado, match="IMP-OLT"):
         desfazer(engine, r["importacao"])
     assert "IMP-OLT" in topologia()
@@ -95,7 +95,7 @@ def test_mudanca_depois_da_importacao_bloqueia(banco):
 def test_equipamento_criado_com_alerta_bloqueia(banco):
     r = importar(engine, NOVO)
     with engine.begin() as conn:
-        conn.execute(text("INSERT INTO alerts (device_id) SELECT id FROM devices WHERE name = 'IMP-CTO-1'"))
+        conn.execute(text("INSERT INTO alerts (device_id) SELECT id FROM devices WHERE provedor_id = (SELECT id FROM provedores WHERE plataforma) AND name = 'IMP-CTO-1'"))
     with pytest.raises(DesfazerRecusado, match="alertas ou chamados: IMP-CTO-1"):
         desfazer(engine, r["importacao"])
 

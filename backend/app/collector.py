@@ -4,7 +4,7 @@ from sqlalchemy.engine import Engine
 from .config import settings
 from .cycle import run_cycle
 from .provedores import principal
-from .repository import provedores_do_ciclo
+from .repository import TODOS, provedores_do_ciclo
 from .sondas import Pinger, SnmpGetter, amostra_snmp, ping, sondar  # noqa: F401 (ping e SnmpGetter são reexportados)
 
 
@@ -75,11 +75,16 @@ def aplicar(engine: Engine, diretos: dict[str, bool], amostras: dict[str, dict],
 
 
 def collect_cycle(engine: Engine, pinger: Pinger = ping, snmp_getter="auto",
-                  provedor: int | None = None) -> list[str]:
+                  provedor: int | str | None = None) -> list[str]:
     """Um ciclo com medições reais: coleta, aplica a histerese e sincroniza os incidentes.
-    Sem provedor, coleta cada provedor ativo, um de cada vez."""
+    Sem provedor, o da plataforma; TODOS, cada provedor ativo, um de cada vez."""
     resumo: list[str] = []
     for p in provedores_do_ciclo(engine, provedor):
         _, diretos, amostras = collect(engine, pinger, snmp_getter, provedor=p)
         resumo += aplicar(engine, diretos, amostras, provedor=p)
     return resumo
+
+
+def collect_cycle_todos(engine: Engine) -> list[str]:
+    """Coleta de todos os provedores ativos (agendador em modo coleta)."""
+    return collect_cycle(engine, provedor=TODOS)

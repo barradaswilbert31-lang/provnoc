@@ -17,7 +17,7 @@ client = TestClient(app)
 
 def _limpar_importados():
     with engine.begin() as conn:
-        conn.execute(text("DELETE FROM devices WHERE name LIKE 'IMP-%'"))
+        conn.execute(text("DELETE FROM devices WHERE provedor_id = (SELECT id FROM provedores WHERE plataforma) AND name LIKE 'IMP-%'"))
         conn.execute(text("DELETE FROM topology_imports WHERE changes::text LIKE '%IMP-%'"))
 
 
@@ -38,7 +38,7 @@ def banco():
 
 def total():
     with engine.connect() as conn:
-        return conn.execute(text("SELECT count(*) FROM devices")).scalar_one()
+        return conn.execute(text("SELECT count(*) FROM devices WHERE provedor_id = (SELECT id FROM provedores WHERE plataforma)")).scalar_one()
 
 
 def test_previa_nao_grava_nada(banco):
@@ -53,7 +53,7 @@ def test_importar_cria_com_status_desconhecido_e_pais(banco):
     with engine.connect() as conn:
         linhas = {r.name: (r.status, r.parent, r.clients) for r in conn.execute(text(
             "SELECT d.name, d.status, p.name AS parent, d.clients FROM devices d "
-            "LEFT JOIN devices p ON p.id = d.parent_id WHERE d.name LIKE 'IMP-%'"))}
+            "LEFT JOIN devices p ON p.id = d.parent_id WHERE d.provedor_id = (SELECT id FROM provedores WHERE plataforma) AND d.name LIKE 'IMP-%'"))}
     assert linhas == {"IMP-OLT": ("unknown", "POP-B", 0),
                       "IMP-CTO-1": ("unknown", "IMP-OLT", 10),
                       "IMP-CTO-2": ("unknown", "IMP-OLT", 15)}
@@ -84,7 +84,7 @@ def test_primeira_coleta_promove_equipamento_importado(banco):
     run_cycle(engine)
     with engine.connect() as conn:
         estados = {r.status for r in conn.execute(text(
-            "SELECT status FROM devices WHERE name LIKE 'IMP-%'"))}
+            "SELECT status FROM devices WHERE provedor_id = (SELECT id FROM provedores WHERE plataforma) AND name LIKE 'IMP-%'"))}
     assert estados == {"up"}
 
 

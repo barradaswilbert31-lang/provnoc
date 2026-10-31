@@ -11,7 +11,7 @@ from sqlalchemy.exc import DBAPIError
 
 from app import notificacoes, provedores, remoto
 from app.config import settings
-from app.cycle import DOWN_AFTER, run_cycle
+from app.cycle import DOWN_AFTER, run_cycle, run_cycle_todos
 from app.db import engine
 from app.main import app
 from app.repository import load_rede, restore_all
@@ -120,12 +120,20 @@ def test_falha_no_provedor_b_abre_chamado_so_para_ele(b, autenticar, simulacao):
     assert client.get("/metrics/correlation", headers=a).json()["alertas_brutos"] == 0
 
 
-def test_ciclo_do_agendador_roda_cada_provedor_separado(b):
+def test_ciclo_do_agendador_roda_cada_provedor_separado(b, monkeypatch):
+    # "todos" fica restrito à plataforma e ao provedor de teste: o teste não mexe em outros
+    # provedores que existam no banco de desenvolvimento
+    from app import repository
+    monkeypatch.setattr(repository, "ativos", lambda e: [provedores.principal(e), b["id"]])
     with engine.begin() as conn:
         conn.execute(text("UPDATE devices SET sim_fault = true WHERE provedor_id = :p AND name = 'OLT-02'"),
                      {"p": b["id"]})
     for _ in range(DOWN_AFTER):
-        run_cycle(engine)                                  # sem provedor: todos
+        run_cycle(engine)                                  # sem provedor: só o da plataforma
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM incidents WHERE status = 'open'")).scalar() == 0
+    for _ in range(DOWN_AFTER):
+        run_cycle_todos(engine)                            # o agendador: cada provedor
     with engine.connect() as conn:
         donos = conn.execute(text("SELECT provedor_id FROM incidents WHERE status = 'open'")).scalars().all()
     assert donos == [b["id"]]
@@ -275,5 +283,7 @@ def test_validacao_do_cadastro():
     with pytest.raises(provedores.ProvedorInvalido):
         provedores.criar(engine, "principal", "Repetido")
     assert provedores.validar_destino("@canal_do_noc", "") == ("@canal_do_noc", None)
+    with pytest.raises(provedores.ProvedorInvalido):
+        provedores.renomear(engine, provedores.principal(engine), " ")
     with pytest.raises(provedores.ProvedorInvalido):
         provedores.validar_destino(None, "sem-arroba")

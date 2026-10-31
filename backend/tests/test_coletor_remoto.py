@@ -217,7 +217,7 @@ def _lote(**estados):
 
 def _estado(nome):
     with engine.connect() as conn:
-        return conn.execute(text("SELECT status FROM devices WHERE name = :n"), {"n": nome}).scalar_one()
+        return conn.execute(text("SELECT status FROM devices WHERE provedor_id = (SELECT id FROM provedores WHERE plataforma) AND name = :n"), {"n": nome}).scalar_one()
 
 
 def _incidentes():

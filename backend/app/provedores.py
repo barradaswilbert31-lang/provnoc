@@ -110,6 +110,15 @@ def criar(engine: Engine, slug: str, nome: str) -> int:
         raise ProvedorInvalido("Já existe um provedor com esse identificador") from None
 
 
+def renomear(engine: Engine, provedor: int, nome: str) -> None:
+    nome = nome.strip()
+    if not 2 <= len(nome) <= 100:
+        raise ProvedorInvalido("O nome precisa ter de 2 a 100 caracteres")
+    with engine.begin() as conn:
+        if conn.execute(text("UPDATE provedores SET nome = :n WHERE id = :i"), {"n": nome, "i": provedor}).rowcount == 0:
+            raise ProvedorInvalido("Provedor não encontrado")
+
+
 def definir_ativo(engine: Engine, provedor: int, ativo: bool) -> None:
     with engine.begin() as conn:
         p = obter(conn, provedor)
