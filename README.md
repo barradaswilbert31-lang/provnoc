@@ -25,14 +25,27 @@ O agente não usa o banco nem o `.env` da plataforma e recusa `http://` fora do 
 
 ## SNMPv3
 
-O coletor (local ou remoto) e o agente simulado falam SNMPv3 no nível **authNoPriv**: cada mensagem é assinada com HMAC-SHA ou HMAC-SHA-256 (RFC 3414 e RFC 7860), e a senha nunca trafega. O conteúdo das respostas não é criptografado (authPriv/AES fica para depois).
+O coletor (local ou remoto) fala SNMPv3 em dois níveis. Nos dois, a senha nunca trafega.
+- **authNoPriv:** cada mensagem é assinada com HMAC-SHA ou HMAC-SHA-256 (RFC 3414 e RFC 7860).
+- **authPriv:** além da assinatura, o conteúdo vai cifrado com AES-128 em modo CFB (RFC 3826), e quem captura o tráfego não lê nem o OID pedido nem o valor devolvido. O AES vem da biblioteca `cryptography`, que é binária. Por isso ela só é exigida onde a criptografia é usada: o agente coletor em Linux e a imagem de `deploy/`. O resto do SNMP continua em Python puro, e o agente simulado faz só authNoPriv.
 
-No `.env` (ou no `agente.env`): `SNMP_VERSION=3`, `SNMP_USER`, `SNMP_AUTH_PROTOCOL` (`SHA` ou `SHA-256`) e `SNMP_AUTH_PASSWORD` (12 caracteres ou mais). No equipamento, crie um usuário somente leitura com o nível `auth` e restrinja o acesso ao IP do coletor.
+No `.env` (ou no `agente.env`):
+- **authNoPriv:** `SNMP_VERSION=3`, `SNMP_USER`, `SNMP_AUTH_PROTOCOL` (`SHA` ou `SHA-256`) e `SNMP_AUTH_PASSWORD` (12 caracteres ou mais).
+- **authPriv:** acrescente `SNMP_PRIV_PASSWORD` (12 ou mais) e `SNMP_PRIV_PROTOCOL=AES`, e rode `pip install cryptography` no computador do agente. Sem a biblioteca, o agente não sobe e explica o motivo.
+- **No equipamento:** crie um usuário somente leitura com o nível `priv` (ou `auth`) e restrinja o acesso ao IP do coletor. No MikroTik, por exemplo, use authentication SHA256 e encryption AES.
+- **Senha de privacidade errada:** o equipamento não avisa, só não responde. A mensagem de erro do ProvNOC lembra disso.
 
-Para testar contra o net-snmp de verdade, suba um `snmpd` em contêiner (usuários de teste `provnoc256`/SHA-256 e `provnocsha`/SHA); os testes de `tests/test_snmpv3.py` que dependem dele são pulados se ele não estiver no ar:
+Para testar contra o net-snmp de verdade, suba um `snmpd` em contêiner. Ele tem os usuários de teste `provnoc256`/SHA-256 e `provnocsha`/SHA; os testes de `tests/test_snmpv3.py` que dependem dele são pulados se ele não estiver no ar:
 
 ```
 docker run -d --name provnoc-snmpd -p 127.0.0.1:1161:161/udp alpine:3.20 sh -c 'apk add --no-cache net-snmp net-snmp-tools >/dev/null && mkdir -p /var/lib/net-snmp && { echo agentAddress udp:161; echo sysName OLT-DOCKER; echo createUser provnoc256 SHA-256 senha-de-teste-256; echo createUser provnocsha SHA senha-de-teste-sha1; echo rouser provnoc256 auth; echo rouser provnocsha auth; } > /etc/snmp/snmpd.conf && exec snmpd -f -Lo -C -c /etc/snmp/snmpd.conf'
+```
+
+Os testes cifrados (`tests/test_snmpv3_priv.py`) precisam da `cryptography` e, no Windows de desenvolvimento, são pulados. Para rodá-los, inclusive contra o net-snmp com um usuário `provnocpriv` (SHA-256 + AES), use um contêiner Linux na mesma rede do `snmpd`:
+
+```
+docker run -d --name provnoc-snmpd-priv alpine:3.20 sh -c 'apk add --no-cache net-snmp net-snmp-tools >/dev/null && mkdir -p /var/lib/net-snmp && { echo agentAddress udp:1161; echo sysName OLT-DOCKER; echo createUser provnoc256 SHA-256 senha-de-teste-256; echo createUser provnocsha SHA senha-de-teste-sha1; echo createUser provnocpriv SHA-256 senha-de-teste-256 AES senha-do-aes-teste; echo rouser provnoc256 auth; echo rouser provnocsha auth; echo rouser provnocpriv priv; } > /etc/snmp/snmpd.conf && exec snmpd -f -Lo -C -c /etc/snmp/snmpd.conf'
+docker run --rm --network container:provnoc-snmpd-priv -v "$PWD/backend:/app:ro" -v "$PWD/deploy/requirements.txt:/req.txt:ro" -e PYTHONDONTWRITEBYTECODE=1 -e DATABASE_URL=postgresql+pg8000://x:y@127.0.0.1:1/x -e JWT_SECRET=uma-chave-qualquer-com-mais-de-32-caracteres -e PROVNOC_SNMPD_PRIV=127.0.0.1:1161 python:3.14-slim sh -c "pip install -q -r /req.txt pytest && cd /app && python -m pytest -q --noconftest -p no:cacheprovider tests/test_snmpv3_priv.py tests/test_snmpv3.py tests/test_snmp.py"
 ```
 
 ## Importação pelo Zabbix

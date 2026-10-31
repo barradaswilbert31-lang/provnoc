@@ -54,15 +54,24 @@ def comunidade_valida(v: str | None) -> str | None:
 
 
 def credencial_snmp(versao: str | None, comunidade: str | None = None, usuario: str | None = None,
-                    protocolo: str | None = None, senha: str | None = None) -> "str | UsuarioV3 | None":
-    """O que o cliente SNMP usa: a comunidade (v2c), um usuário SNMPv3 ou None (SNMP desligado)."""
+                    protocolo: str | None = None, senha: str | None = None, senha_priv: str | None = None,
+                    protocolo_priv: str | None = None) -> "str | UsuarioV3 | None":
+    """O que o cliente SNMP usa: a comunidade (v2c), um usuário SNMPv3 ou None (SNMP desligado).
+    Com senha_priv, o SNMPv3 vai cifrado (authPriv, AES), o que exige a biblioteca cryptography."""
     versao = (versao or "2c").strip().lower()
     if versao == "2c":
         return comunidade_valida(comunidade)
     if versao == "3":
         if not usuario or not senha:
             raise ValueError("SNMP_VERSION=3 exige SNMP_USER e SNMP_AUTH_PASSWORD")
-        return UsuarioV3(usuario, senha, (protocolo or "SHA-256").strip().upper())
+        u = UsuarioV3(usuario, senha, (protocolo or "SHA-256").strip().upper(), senha_priv or None,
+                      (protocolo_priv or "AES").strip().upper())
+        if u.cifra:
+            from .snmpv3 import criptografia_disponivel
+            if not criptografia_disponivel():
+                raise ValueError("SNMP_PRIV_PASSWORD exige a biblioteca cryptography (pip install cryptography); "
+                                 "sem ela, deixe SNMP_PRIV_PASSWORD vazio (authNoPriv)")
+        return u
     raise ValueError("SNMP_VERSION precisa ser 2c ou 3")
 
 

@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     snmp_user: str | None = None                       # SNMPv3 (nível authNoPriv)
     snmp_auth_protocol: Literal["SHA", "SHA-256"] = "SHA-256"
     snmp_auth_password: SecretStr | None = None
+    snmp_priv_protocol: Literal["AES"] = "AES"         # SNMPv3 authPriv: AES-128-CFB (RFC 3826)
+    snmp_priv_password: SecretStr | None = None        # vazio: authNoPriv
     model_config = SettingsConfigDict(env_file="../.env", extra="ignore")
     scheduler_enabled: bool = False      # desligado por padrão: ninguém coleta sem pedir
     scheduler_mode: str = "coleta"        # "coleta" (rede real) ou "simulacao" (laboratório)
@@ -125,8 +127,9 @@ class Settings(BaseSettings):
     def credencial_snmp(self):
         """Comunidade (v2c), usuário SNMPv3 ou None (SNMP desligado)."""
         senha = self.snmp_auth_password.get_secret_value() if self.snmp_auth_password else None
+        priv = self.snmp_priv_password.get_secret_value() if self.snmp_priv_password else None
         return credencial_snmp(self.snmp_version, self.snmp_community, self.snmp_user,
-                               self.snmp_auth_protocol, senha)
+                               self.snmp_auth_protocol, senha, priv, self.snmp_priv_protocol)
 
 
 settings = Settings()

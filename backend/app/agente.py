@@ -8,6 +8,7 @@ da plataforma; a configuração vem de variáveis de ambiente (ou de um arquivo 
     PROVNOC_CA_FILE          opcional: certificado da plataforma, se for autoassinado
     SNMP_COMMUNITY, SNMP_PORT, SNMP_TIMEOUT   opcionais: SNMP desligado sem comunidade
     SNMP_VERSION=3, SNMP_USER, SNMP_AUTH_PROTOCOL, SNMP_AUTH_PASSWORD   SNMPv3 (authNoPriv)
+    SNMP_PRIV_PASSWORD (e SNMP_PRIV_PROTOCOL=AES)  SNMPv3 cifrado (authPriv); exige cryptography
 
 Uso: python -m app.agente [--env agente.env] [-n 3]
 """
@@ -151,14 +152,17 @@ def main(argv: list[str] | None = None) -> int:
                           os.environ.get("PROVNOC_CA_FILE") or None)
         credencial = credencial_snmp(os.environ.get("SNMP_VERSION"), os.environ.get("SNMP_COMMUNITY"),
                                      os.environ.get("SNMP_USER"), os.environ.get("SNMP_AUTH_PROTOCOL"),
-                                     os.environ.get("SNMP_AUTH_PASSWORD"))
+                                     os.environ.get("SNMP_AUTH_PASSWORD"), os.environ.get("SNMP_PRIV_PASSWORD"),
+                                     os.environ.get("SNMP_PRIV_PROTOCOL"))
         porta = int(os.environ.get("SNMP_PORT", "161"))
         timeout = float(os.environ.get("SNMP_TIMEOUT", "1.0"))
     except (ValueError, OSError, ssl.SSLError) as e:
         print(f"configuração inválida: {e}", file=sys.stderr)
         return 1
     getter = (lambda ip, idx: amostra_snmp(ip, idx, credencial, porta, timeout)) if credencial else None
-    modo = "desligado" if not credencial else ("v2c" if isinstance(credencial, str) else "v3 com autenticação")
+    modo = "desligado" if not credencial else ("v2c" if isinstance(credencial, str) else
+                                               "v3 com autenticação e criptografia AES" if credencial.cifra
+                                               else "v3 com autenticação")
     print(f"agente ligado: {cliente.url} (SNMP {modo})")
     try:
         return rodar(cliente, getter=getter, n=args.n)
