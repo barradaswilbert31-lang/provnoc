@@ -234,3 +234,12 @@ agente.env
 
 # backups do banco (dados de usuários e auditoria: nunca no git)
 backups/
+
+# tutorial em vídeo: arquivos gerados (vídeos grandes, narração, quadros) e a senha de teste
+docs/tutorial/video/
+docs/tutorial/producao/credenciais_video.json
+docs/tutorial/producao/voz/
+docs/tutorial/producao/saida*/
+docs/tutorial/producao/chrome-perfil/
+docs/tutorial/producao/final/
+docs/tutorial/producao/bk/

@@ -1,0 +1,20 @@
+# pronúncia: a legenda mostra o texto original; a voz lê a forma falada
+PRON = [
+    (r"\bINC-0*(\d+)", r"I N C \1"),
+    (r"\bProvNOC\b", "Prov nóc"),
+    (r"\bNOC\b", "nóc"),
+    (r"\bOLT-0?(\d+)", r"ó éle tê \1"), (r"\bOLTs\b", "ó éle tês"), (r"\bOLT\b", "ó éle tê"),
+    (r"\bCTO-0?(\d+)", r"cê tê ó \1"), (r"\bCTOs\b", "cê tê ós"), (r"\bCTO\b", "cê tê ó"),
+    (r"\bPOP-([AB])\b", r"pópi \1"), (r"\bPOPs\b", "pópis"), (r"\bPOP\b", "pópi"),
+    (r"\bSNMPv3\b", "ésse ene eme pê versão 3"), (r"\bSNMP\b", "ésse ene eme pê"), (r"\bICMP\b", "i cê eme pê"),
+    (r"\bCSV\b", "cê ésse vê"), (r"\bLLDP\b", "éle éle dê pê"), (r"\bERP\b", "é érre pê"),
+    (r"\bAPI\b", "a pê i"), (r"\bHTTPS\b", "agá tê tê pê ésse"), (r"\bIP\b", "i pê"),
+    (r"\b2FA\b", "verificação em duas etapas"), (r"\bTOTP\b", "tê ó tê pê"), (r"\bRBAC\b", "érre bê a cê"),
+    (r"(\d)/(\d)\b", r"\1 de \2"), (r"\bms\b", "milissegundos"),
+    (r"\be-mails\b", "imeils"), (r"\be-mail\b", "imeil"), (r"\bFastAPI\b", "Fast A P I"), (r"\bPostgreSQL\b", "Póstgres Q L"),
+    (r"\bJavaScript\b", "Java Script"), (r"\bZabbix\b", "Zábix"),
+    (r"\bTelegram\b", "Télegram"), (r"\b[Dd]ashboard\b", "déchboard"),
+    (r"\b[Bb]ackups?\b", "béquiap"), (r"\b[Uu]ptime\b", "âptaime"), (r"\bping\b", "pingue"),
+    (r"\bCSRF\b", "cê ésse érre éfe"), (r"\bCPF\b", "cê pê éfe"), (r"\bLGPD\b", "éle gê pê dê"),
+    (r"\bifIndex\b", "if index"), (r"\bQR code\b", "quiu ár côde"), (r"\btoken\b", "tôquen"),
+]
