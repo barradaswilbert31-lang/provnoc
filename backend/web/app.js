@@ -12,7 +12,7 @@ const TRANSICOES = { open: ["in_progress"], in_progress: ["waiting", "resolved"]
                      waiting: ["in_progress", "resolved"], resolved: ["closed", "in_progress"] };
 const ROTULO_ACAO = { in_progress: "Assumir / em atendimento", waiting: "Marcar como aguardando",
                       resolved: "Resolver", closed: "Fechar" };
-const TIPOS = { router: "Roteador", pop: "POP", olt: "OLT", cto: "CTO", switch: "Switch", radio: "Rádio" };
+const TIPOS = { router: "Roteador", pop: "POP", olt: "OLT", pon: "Porta PON", cto: "CTO", switch: "Switch", radio: "Rádio" };
 const ESTADO_EQ = { up: "online", down: "fora do ar", unknown: "desconhecido" };
 
 const raiz = document.getElementById("app");
@@ -106,6 +106,8 @@ const ICONES = {
   chave: ["M7.5 12a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z", "M10 13l9-9", "M15 8l3 3", "M17.5 5.5l2 2"],
   sino: ["M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9", "M13.7 21a2 2 0 0 1-3.4 0"],
   enviar: ["M22 2 11 13", "M22 2l-7 20-4-9-9-4 20-7z"],
+  casa: ["M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"],
+  fone: ["M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"],
 };
 
 function icone(nome, classe = "ic") {
@@ -194,14 +196,16 @@ async function sair() {
 }
 
 // telas que se atualizam sozinhas a cada 10 s (ver o setInterval no fim do arquivo)
-const SEM_ATUALIZACAO = ["usuarios", "importar", "conta", "manutencoes"];
+const SEM_ATUALIZACAO = ["usuarios", "importar", "conta", "manutencoes", "clientes", "atendimento"];
 
 // backup e Zabbix do .env são da plataforma inteira: só o provedor que a hospeda vê
 const daPlataforma = () => Boolean(state.user && state.user.provedor && state.user.provedor.plataforma);
 
 function shell(titulo, subtitulo, acoes, conteudo, ativo) {
   const operacao = [["dashboard", "Dashboard", "painel"], ["topologia", "Topologia", "rede"],
-                    ["incidentes", "Incidentes", "alerta"], ["manutencoes", "Manutenções", "relogio"]];
+                    ["incidentes", "Incidentes", "alerta"], ["clientes", "Clientes", "casa"],
+                    ["atendimentos", state.user.role === "tecnico" ? "Fila de campo" : "Atendimentos", "fone"],
+                    ["manutencoes", "Manutenções", "relogio"]];
   const admin = [];
   if (["noc", "gestor"].includes(state.user.role)) {
     admin.push(["importar", "Importar topologia", "importar"], ["coletores", "Coleta e coletores", "pulso"],
@@ -367,9 +371,10 @@ function barra(rotulo, pct, cor) {
 
 async function telaDashboard() {
   const pode = ["noc", "gestor"].includes(state.user.role);
-  const [topo, incs, met, cols] = await Promise.all([api("/topology"), api("/incidents"),
+  const [topo, incs, met, cols, acessoRes] = await Promise.all([api("/topology"), api("/incidents"),
     pode ? api("/metrics/correlation") : Promise.resolve(null),
-    pode ? api("/collectors").catch(() => []) : Promise.resolve([])]);
+    pode ? api("/collectors").catch(() => []) : Promise.resolve([]),
+    api("/acesso/resumo").catch(() => null)]);
   const semSinal = cols.filter(c => c.situacao === "sem_sinal");
   const avisoColeta = semSinal.length ? h("div", { class: "notice warn", role: "status" }, icone("alerta"),
     h("span", {}, h("strong", {}, semSinal.length === 1 ? "Coletor sem sinal: " : semSinal.length + " coletores sem sinal: "),
@@ -417,6 +422,7 @@ async function telaDashboard() {
       kpi("Dependentes suprimidos", suprimidos, suprimidos ? "warn" : "ok", "camadas",
         suprimidos ? "Alertas evitados pela correlação" : "Nenhum alerta suprimido")),
     comparativo,
+    cardAcesso(acessoRes),
     h("div", { class: "card" },
       h("div", { class: "card-cab" }, h("h3", {}, "Incidentes recentes"),
         recentes.length ? h("a", { href: "#/incidentes" }, "Ver todos", icone("seta")) : null),
@@ -574,6 +580,7 @@ async function telaIncidente(id) {
     if (!/^\d+$/.test(id || "")) throw new Error("Incidente inválido");
     const d = await api("/incidents/" + id);
     const afetadas = d.affected.length;
+    const vinculados = await cardAtendimentosDoIncidente(d);
     return shell(d.code + " · " + d.root.name,
       d.merged_into ? "Unido ao " + d.merged_into : "Aberto em " + quando(d.opened_at),
       [h("a", { class: "btn", href: "#/incidentes" }, icone("voltar"), "Incidentes")], [
@@ -584,6 +591,8 @@ async function telaIncidente(id) {
         d.tipo === "interface" && ATIVOS.includes(d.status) ? h("div", { class: "notice warn" }, icone("alerta"), h("span", {},
           d.root.name + " responde ao ICMP ou ao SNMP, mas a interface monitorada está fora do ar. Os clientes atrás dela "
           + "estão sem serviço; confira a porta, o módulo óptico ou o enlace.")) : null,
+        d.causa_provavel ? h("div", { class: "notice " + (/energia/.test(d.causa_provavel) ? "warn" : "info") }, icone("pulso"),
+          h("span", {}, h("strong", {}, "O que as ONUs contam: "), d.causa_provavel + ".")) : null,
         d.oscilando ? h("div", { class: "notice warn" }, icone("alerta"), h("span", {},
           "Equipamento oscilando: caiu de novo " + d.reaberturas + " vezes logo depois de voltar. O mesmo chamado é "
           + "reaberto a cada queda, sem novos avisos por Telegram ou e-mail. Confira o enlace, a energia ou a porta.")) : null,
@@ -607,6 +616,7 @@ async function telaIncidente(id) {
           h("div", { class: "chips" }, d.suppressed.length ? d.suppressed.map(s => chip(s, "warn"))
             : h("p", { class: "muted" }, "Nenhum dependente suprimido."))),
         painelAcoes(d),
+        vinculados,
         h("div", { class: "card" }, h("h3", {}, "Linha do tempo"),
           h("ol", { class: "linha" }, d.timeline.map(e => h("li", {},
             h("time", {}, quando(e.at) + " · " + e.author), h("span", {}, e.description))))),
@@ -1317,7 +1327,8 @@ async function telaColetores() {
 const TIPO_AVISO = { chamado_aberto: ["Chamado aberto", "bad"], chamado_resolvido: ["Chamado resolvido", "ok"],
                      chamado_reaberto: ["Chamado reaberto", "bad"], equipamento_oscilando: ["Oscilando", "warn"],
                      coletor_sem_sinal: ["Coletor sem sinal", "bad"], coletor_voltou: ["Coletor voltou", "ok"],
-                     backup_falhou: ["Backup falhou", "bad"], teste: ["Teste", "info"] };
+                     backup_falhou: ["Backup falhou", "bad"], teste: ["Teste", "info"],
+                     atendimento_escalado: ["Atendimento escalado", "warn"] };
 const ESTADO_AVISO = { enviada: ["Enviado", "ok"], pendente: ["Na fila", "warn"], falhou: ["Falhou", "bad"],
                        sem_canal: ["Sem canal", "mute"] };
 
@@ -1663,12 +1674,580 @@ async function telaEquipamento(arg) {
     corpo.push(vazio("pulso", "Ainda não há medições",
       "Rode o coletor (python -m app.cli coletar), ligue o agendador ou avance os ciclos."));
   }
+  const acessoPonto = await cardPontoAcesso(d);
   const metricas = h("div", { class: "card" },
     h("div", { class: "card-cab" }, h("h3", {}, icone("pulso"), "Tempo de resposta do SNMP"),
       h("span", { class: "muted" }, med.length + " medições mais recentes")), corpo);
   return shell(d.name, (TIPOS[d.type] || d.type) + " · " + (ESTADO_TEXTO[d.status] || d.status),
     [voltar, d.incident ? h("a", { class: "btn primary", href: "#/incidente/" + d.incident.id }, icone("alerta"), "Ver " + d.incident.code) : null],
-    [h("div", { class: "grid cols" }, ident, hier), metricas], "topologia");
+    [h("div", { class: "grid cols" }, ident, hier), acessoPonto, metricas], "topologia");
+}
+
+// ---------- rede de acesso: clientes, ONUs e atendimento ----------
+const COR_CLIENTE = { verde: ["Verde", "ok"], amarelo: ["Amarelo", "warn"], vermelho: ["Vermelho", "bad"],
+                      cinza: ["Sem leitura", "mute"] };
+const SITUACAO_CLIENTE = { ativo: "Ativo", suspenso: "Suspenso", cancelado: "Cancelado" };
+const STATUS_ONU = { online: "Online", offline: "Offline", sem_leitura: "Sem leitura" };
+const MOTIVO_CURTO = { los: "LOS: possível fibra ou conector", dying_gasp: "dying gasp: sem energia",
+                       desconhecido: "motivo não informado" };
+const ENCAMINHAMENTO = { vincular: "Vincular à falha de rede", remoto: "Tentativa remota", orientar: "Orientar o cliente",
+                         visita: "Visita da equipe de campo", verificar_olt: "Verificar a OLT" };
+const ESTADO_ATD = { remoto: ["Tentativa remota", "info"], orientacao: ["Cliente orientado", "info"],
+                     visita: ["Visita", "warn"], vinculado: ["Vinculado à rede", "bad"],
+                     escalado: ["Escalado para a rede", "bad"], resolvido: ["Resolvido", "ok"], cancelado: ["Cancelado", "mute"] };
+const DIAGNOSTICO = { rede: "Falha de rede (CTO, splitter, fibra, OLT)", drop_conector: "Cabo drop ou conector",
+                      onu: "ONU com defeito", roteador_wifi: "Roteador ou Wi-Fi do cliente",
+                      energia_cliente: "Energia na casa do cliente", sem_defeito: "Sem defeito encontrado", outro: "Outro" };
+const CANAL = { telefone: "Telefone", whatsapp: "WhatsApp", balcao: "Balcão", outro: "Outro" };
+const TURNO = { manha: "Manhã", tarde: "Tarde" };
+const AVISO_PESSOAL = "Não escreva nome, CPF, telefone ou endereço: esses dados ficam no ERP.";
+
+const dbm = v => (v == null ? "—" : v.toFixed(1).replace(".", ",").replace("-", "−") + " dBm");
+const corChip = c => chip(...(COR_CLIENTE[c] || [c, "mute"]));
+const estadoAtdChip = e => chip(...(ESTADO_ATD[e] || [e, "mute"]));
+const ligacaoCliente = id => "#/cliente/" + id;
+const podeEditarClientes = () => ["noc", "gestor"].includes(state.user.role);
+const diaMes = d => (d ? new Date(d + "T12:00:00").toLocaleDateString("pt-BR") : "");
+const amanha = () => { const d = new Date(Date.now() + 86400000); return d.toISOString().slice(0, 10); };
+
+// a conexão em uma linha, como o atendente fala com o cliente
+function textoConexao(c) {
+  if (!c.onu) return "Sem ONU cadastrada";
+  if (c.status === "online") return "Online · sinal " + dbm(c.rx_dbm);
+  if (c.status === "offline") return "Offline desde " + hora(c.status_desde) + (c.motivo ? " (" + MOTIVO_CURTO[c.motivo] + ")" : "");
+  return "Sem leitura da OLT";
+}
+
+function campo(rotulo, id, controle, dica) {
+  return h("label", { for: id }, rotulo, controle, dica ? h("span", { class: "dica" }, dica) : null);
+}
+
+const opcoes = (mapa, atual, vazioTexto) => [
+  vazioTexto !== undefined ? h("option", { value: "" }, vazioTexto) : null,
+  ...Object.entries(mapa).map(([v, t]) => h("option", { value: v, selected: v === atual }, t))];
+
+async function enviar(form, fn) {
+  const b = form.querySelector("[type=submit]");
+  if (b) { b.disabled = true; b.classList.add("ocupado"); }
+  try { await fn(); } catch (e) { toast(e.message); }
+  finally { if (b) { b.disabled = false; b.classList.remove("ocupado"); } }
+}
+
+// ---------- lista de clientes ----------
+function filtroClientes() {
+  state.cf ||= { q: "", cor: "", situacao: "", ponto: "" };
+  return state.cf;
+}
+
+function formularioCliente(pontos, atual, aoSalvar) {
+  const v = atual || { codigo: "", onu: "", ponto: "", plano: "", situacao: "ativo", modelo: "" };
+  const sufixo = atual ? "-e" : "-n";
+  return h("form", { class: "form", onsubmit: ev => {
+      ev.preventDefault();
+      const f = ev.target, val = id => f.querySelector("#" + id + sufixo).value.trim();
+      enviar(f, async () => {
+        const corpo = { codigo: val("c-codigo"), onu: val("c-onu") || null, ponto: val("c-ponto") || null,
+                        plano: val("c-plano") || null, situacao: val("c-situacao"), modelo: val("c-modelo") || null };
+        const r = await api(atual ? "/clientes/" + atual.id : "/clientes", { method: atual ? "PUT" : "POST", json: corpo });
+        aoSalvar(r);
+      });
+    } },
+    campo("Código no ERP", "c-codigo" + sufixo, h("input", { id: "c-codigo" + sufixo, required: "", maxlength: "40", value: v.codigo,
+      placeholder: "ex.: 100245" }), "A chave para achar o cliente no ERP"),
+    campo("Nº de série da ONU", "c-onu" + sufixo, h("input", { id: "c-onu" + sufixo, maxlength: "40", value: v.onu || "",
+      placeholder: "ex.: HWTC1A2B3C4D", autocomplete: "off" })),
+    campo("Ligada na (CTO ou porta PON)", "c-ponto" + sufixo, h("select", { id: "c-ponto" + sufixo },
+      h("option", { value: "" }, "—"), pontos.map(p => h("option", { value: p.nome, selected: p.nome === v.ponto },
+        p.nome + " (" + (TIPOS[p.tipo] || p.tipo) + ")")))),
+    campo("Plano", "c-plano" + sufixo, h("input", { id: "c-plano" + sufixo, maxlength: "60", value: v.plano || "",
+      placeholder: "ex.: 500 Mega" }), "Só o nome ou a velocidade"),
+    campo("Modelo da ONU", "c-modelo" + sufixo, h("input", { id: "c-modelo" + sufixo, maxlength: "40", value: v.modelo || "" })),
+    campo("Situação", "c-situacao" + sufixo, h("select", { id: "c-situacao" + sufixo }, opcoes(SITUACAO_CLIENTE, v.situacao))),
+    h("p", { class: "dica form-cab" }, "Cadastro pseudonimizado: nome, CPF, telefone e endereço ficam só no ERP do provedor (LGPD)."),
+    h("div", { class: "form-fim" }, h("button", { class: "btn primary", type: "submit" }, icone(atual ? "check" : "mais"),
+      atual ? "Salvar" : "Cadastrar")));
+}
+
+function painelImportarClientes() {
+  const saida = h("div", {});
+  const area = h("textarea", { id: "ci-csv", rows: "6", class: "mono", spellcheck: "false",
+    placeholder: "codigo;onu;cto;plano;situacao\n100245;HWTC1A2B3C4D;CTO-05;500 Mega;ativo" });
+  if (state.ciTexto) area.value = state.ciTexto;
+  area.addEventListener("input", () => { state.ciTexto = area.value; });
+  const arquivo = h("input", { type: "file", accept: ".csv,.txt,text/csv", "aria-label": "Arquivo CSV",
+    onchange: ev => lerTexto(ev.target.files[0], t => { area.value = t; state.ciTexto = t; }) });
+  const rodar = aplicar => async () => {
+    try {
+      const r = await api("/clientes/importar", { method: "POST", json: { csv: area.value, aplicar } });
+      if (aplicar) { toast(r.criar + " criado(s) e " + r.atualizar + " atualizado(s).", "ok"); state.ciTexto = ""; desenhar(); return; }
+      saida.replaceChildren(
+        h("div", { class: "chips" }, chip(r.criar + " a criar", "ok"), chip(r.atualizar + " a atualizar", "info"),
+          chip(r.iguais + " iguais", "mute"), chip(r.total_erros + " com erro", r.total_erros ? "bad" : "mute")),
+        r.colunas_ignoradas.length ? h("div", { class: "notice info" }, icone("escudo"), h("span", {},
+          "Colunas ignoradas, que não saem da memória: " + r.colunas_ignoradas.join(", ") + ".")) : null,
+        r.erros.length ? h("div", { class: "notice bad" }, icone("erro"), h("span", {},
+          r.erros.slice(0, 8).map(e => "Linha " + e.linha + ": " + e.erros.join(" ")).join(" · "))) : null,
+        h("div", { class: "chips" }, botao("Importar", rodar(true), "primary", "importar")));
+    } catch (e) { toast(e.message); }
+  };
+  return h("details", { class: "card dobra", open: state.ciAberto ? "" : false,
+      ontoggle: ev => { state.ciAberto = ev.target.open; } },
+    h("summary", {}, icone("importar"), "Importar do ERP (CSV)"),
+    h("p", { class: "muted" }, "Colunas reconhecidas: código, ONU (serial), CTO ou porta PON, plano, situação e modelo. "
+      + "As outras colunas do relatório (nome, CPF, endereço) são ignoradas. Primeiro a análise; nada é gravado até você importar, e é tudo ou nada."),
+    h("div", { class: "chips" }, arquivo), area,
+    h("div", { class: "chips" }, botao("Analisar", rodar(false), "ghost", "buscar")), saida);
+}
+
+function painelConfigAcesso(cfg) {
+  const l = cfg.limites;
+  const num = (id, v, rotulo, dica) => campo(rotulo, id, h("input", { id, type: "number", step: "0.5", value: v, required: "" }), dica);
+  return h("details", { class: "card dobra", open: state.cfgAberto ? "" : false,
+      ontoggle: ev => { state.cfgAberto = ev.target.open; } },
+    h("summary", {}, icone("chave"), "Limites de sinal e leitura das OLTs"),
+    h("form", { class: "form", onsubmit: ev => {
+        ev.preventDefault();
+        const f = ev.target, n = id => Number(f.querySelector("#" + id).value);
+        enviar(f, async () => {
+          await api("/acesso/limites", { method: "PUT", json: { bom: n("l-bom"), minimo: n("l-min"), maximo: n("l-max"),
+            quedas_amarelo: n("l-quedas") } });
+          toast("Limites salvos.", "ok");
+          desenhar();
+        });
+      } },
+      num("l-bom", l.bom, "Sinal bom a partir de (dBm)", "Abaixo disso: amarelo"),
+      num("l-min", l.minimo, "Sinal mínimo (dBm)", "Abaixo disso: vermelho"),
+      num("l-max", l.maximo, "Sinal máximo (dBm)", "Acima disso: saturado (vermelho)"),
+      num("l-quedas", l.quedas_amarelo, "Quedas em 24 h para amarelo", null),
+      h("p", { class: "dica form-cab" }, "Padrão: GPON classe B+ (−8 a −25 verde, −25 a −27 amarelo). Óptica classe C+ tolera sinais mais fracos."),
+      h("div", { class: "form-fim" }, h("button", { class: "btn primary", type: "submit" }, icone("check"), "Salvar limites"))),
+    h("h3", { class: "secao" }, "Como cada OLT é lida"),
+    h("table", { class: "tabela cartoes" }, h("thead", {}, h("tr", {}, h("th", {}, "OLT"), h("th", {}, "Adaptador"))),
+      h("tbody", {}, cfg.olts.map(o => h("tr", {}, celula("OLT", h("a", { href: ligacao(o.nome) }, o.nome)),
+        celula("Adaptador", h("select", { "aria-label": "Adaptador de " + o.nome, onchange: async ev => {
+            try {
+              await api("/acesso/olts/" + encodeURIComponent(o.nome), { method: "PUT", json: { adaptador: ev.target.value || null } });
+              toast("Adaptador de " + o.nome + " salvo.", "ok");
+            } catch (e) { toast(e.message); }
+          } }, opcoes(cfg.adaptadores, o.adaptador || "", "Não ler as ONUs"))))))),
+    h("p", { class: "dica" }, "Cada fabricante de OLT usa OIDs próprios. O adaptador isola essa diferença; o do laboratório é o simulador."));
+}
+
+async function telaClientes() {
+  const f = filtroClientes();
+  const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
+  const pode = podeEditarClientes();
+  const [lista, pontos, cfg] = await Promise.all([api("/clientes" + (qs ? "?" + qs : "")),
+    pode ? api("/clientes/pontos") : Promise.resolve([]),
+    state.user.role === "gestor" ? api("/acesso/config") : Promise.resolve(null)]);
+  const filtrar = (k, v) => { f[k] = v; desenhar(); };
+  const busca = h("form", { class: "filtros", role: "search", onsubmit: ev => {
+      ev.preventDefault(); filtrar("q", ev.target.querySelector("#cq").value.trim()); } },
+    h("input", { id: "cq", type: "search", value: f.q, placeholder: "Código, nº de série ou CTO", "aria-label": "Buscar cliente" }),
+    h("select", { "aria-label": "Cor", onchange: ev => filtrar("cor", ev.target.value) },
+      opcoes(Object.fromEntries(Object.entries(COR_CLIENTE).map(([k, v]) => [k, v[0]])), f.cor, "Todas as cores")),
+    h("select", { "aria-label": "Situação", onchange: ev => filtrar("situacao", ev.target.value) },
+      opcoes(SITUACAO_CLIENTE, f.situacao, "Todas as situações")),
+    h("button", { class: "btn", type: "submit" }, icone("buscar"), "Buscar"),
+    f.ponto ? h("button", { class: "btn ghost", type: "button", onclick: () => filtrar("ponto", "") }, icone("fechar"),
+      "Ponto: " + f.ponto) : null);
+  const resumo = h("div", { class: "chips" }, Object.entries(COR_CLIENTE).map(([k, [t, c]]) =>
+    h("button", { type: "button", class: "chip " + c + (f.cor === k ? " on" : ""), "aria-pressed": String(f.cor === k),
+      onclick: () => filtrar("cor", f.cor === k ? "" : k) }, t + ": " + lista.por_cor[k])));
+  const tabela = h("table", { class: "tabela cartoes" },
+    h("thead", {}, h("tr", {}, ["Cliente", "Cor", "Conexão", "ONU", "Ligada na", "Plano", "Situação"].map(t => h("th", {}, t)))),
+    h("tbody", {}, lista.itens.map(c => h("tr", { class: "clicavel", onclick: () => { location.hash = ligacaoCliente(c.id); } },
+      celula("Cliente", h("a", { href: ligacaoCliente(c.id) }, h("strong", {}, c.codigo))),
+      celula("Cor", corChip(c.cor)),
+      celula("Conexão", textoConexao(c)),
+      celula("ONU", h("span", { class: "mono" }, c.onu || "—")),
+      celula("Ligada na", c.ponto ? c.ponto + (c.olt ? " · " + c.olt : "") : "—"),
+      celula("Plano", c.plano || "—"),
+      celula("Situação", SITUACAO_CLIENTE[c.situacao] || c.situacao)))));
+  const novo = pode ? h("details", { class: "card dobra", open: state.cnAberto ? "" : false,
+      ontoggle: ev => { state.cnAberto = ev.target.open; } },
+    h("summary", {}, icone("mais"), "Novo cliente"),
+    formularioCliente(pontos, null, r => { toast("Cliente " + r.codigo + " cadastrado.", "ok"); state.cnAberto = false;
+      location.hash = ligacaoCliente(r.id); })) : null;
+  const recontar = pode ? botao("Contar clientes por CTO", async () => {
+    try {
+      const r = await api("/clientes/recontar", { method: "POST" });
+      toast(r.alterados.length ? r.alterados.length + " ponto(s) com a contagem atualizada pelo cadastro."
+        : "As contagens já batem com o cadastro.", "ok");
+    } catch (e) { toast(e.message); }
+  }, "ghost", "camadas") : null;
+  return shell("Clientes", "Cadastro técnico e estado da conexão de cada cliente (ONU)",
+    [botao("Atualizar", () => desenhar(), "ghost", "restaurar"), recontar], [
+      novo,
+      h("div", { class: "card" },
+        h("div", { class: "card-cab" }, h("h3", {}, icone("casa"), lista.total + " cliente(s)"), resumo),
+        busca,
+        lista.itens.length ? h("div", { class: "tabela-caixa" }, tabela)
+          : vazio("casa", "Nenhum cliente neste filtro", pode ? "Cadastre um cliente ou importe a lista do ERP." : null),
+        lista.total > lista.itens.length ? h("p", { class: "muted" }, "Mostrando " + lista.itens.length + " de " + lista.total
+          + ". Use a busca para refinar.") : null),
+      pode ? painelImportarClientes() : null,
+      cfg ? painelConfigAcesso(cfg) : null,
+    ], "clientes");
+}
+
+// ---------- ficha do cliente ----------
+function graficoSinal(amostras, lim) {
+  const L = 560, A = 180, esq = 46, dir = 10, cima = 10, baixo = 24;
+  const ymin = -32, ymax = -6;
+  const y = v => cima + (ymax - Math.max(ymin, Math.min(ymax, v))) / (ymax - ymin) * (A - cima - baixo);
+  const tempos = amostras.map(a => new Date(a.at).getTime());
+  const t1 = Math.max(Date.now(), ...tempos), t0 = Math.min(t1 - 3600000, ...tempos);
+  const x = t => esq + (t - t0) / Math.max(1, t1 - t0) * (L - esq - dir);
+  const partes = [
+    svg("rect", { x: esq, y: y(lim.bom), width: L - esq - dir, height: y(lim.minimo) - y(lim.bom), class: "g-faixa-warn" }),
+    svg("rect", { x: esq, y: y(lim.minimo), width: L - esq - dir, height: y(ymin) - y(lim.minimo), class: "g-faixa-bad" }),
+  ];
+  for (const v of [-10, -15, -20, -25, -30]) {
+    partes.push(svg("line", { x1: esq, x2: L - dir, y1: y(v), y2: y(v), class: "g-grade" }),
+      svg("text", { x: esq - 6, y: y(v) + 3.5, class: "g-rotulo", "text-anchor": "end" }, String(v).replace("-", "−")));
+  }
+  partes.push(svg("text", { x: esq, y: A - 6, class: "g-rotulo" }, new Date(t0).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })),
+    svg("text", { x: L - dir, y: A - 6, class: "g-rotulo", "text-anchor": "end" }, "agora"));
+  if (amostras.length) {
+    // o sinal vale até a próxima amostra (grava quando muda 1 dB ou a cada hora): degraus
+    let d = "";
+    amostras.forEach((a, i) => {
+      const px = x(tempos[i]), py = y(a.rx_dbm);
+      d += (i ? " H" + px.toFixed(1) + " V" : "M" + px.toFixed(1) + " ") + py.toFixed(1);
+    });
+    d += " H" + x(t1).toFixed(1);
+    partes.push(svg("path", { d, class: "g-linha" }));
+    const u = amostras[amostras.length - 1];
+    partes.push(svg("circle", { cx: x(t1), cy: y(u.rx_dbm), r: 4, class: "g-ponto" },
+      svg("title", {}, "Último registro: " + dbm(u.rx_dbm))));
+  }
+  return svg("svg", { viewBox: "0 0 " + L + " " + A, class: "grafico grafico-sinal", role: "img",
+                      "aria-label": "Sinal óptico recebido pela ONU nos últimos 7 dias, em dBm" }, partes);
+}
+
+function formAtendimento(c) {
+  const s = state.fa && state.fa.id === c.id ? state.fa : (state.fa = { id: c.id, canal: "telefone", relato: "",
+    enc: c.sugestao.codigo, sug: c.sugestao.codigo, just: "", data: amanha(), turno: "manha" });
+  if (s.sug !== c.sugestao.codigo) {        // a conexão mudou e a sugestão também: o formulário acompanha
+    if (s.enc === s.sug) s.enc = c.sugestao.codigo;
+    s.sug = c.sugestao.codigo;
+  }
+  const guardar = (k, v) => { s[k] = v; };
+  const muda = s.enc !== c.sugestao.codigo;
+  return h("form", { class: "form", onsubmit: ev => {
+      ev.preventDefault();
+      enviar(ev.target, async () => {
+        const r = await api("/clientes/" + c.id + "/atendimentos", { method: "POST", json: {
+          canal: s.canal, relato: s.relato || null, encaminhamento: s.enc, justificativa: muda ? s.just : null,
+          data_visita: s.enc === "visita" ? s.data || null : null, turno: s.enc === "visita" ? s.turno || null : null } });
+        state.fa = null;
+        toast(r.code + " registrado: " + ENCAMINHAMENTO[r.encaminhamento] + ".", "ok");
+        location.hash = "#/atendimento/" + r.id;
+      });
+    } },
+    campo("Canal", "fa-canal", h("select", { id: "fa-canal", onchange: ev => guardar("canal", ev.target.value) }, opcoes(CANAL, s.canal))),
+    campo("Encaminhamento", "fa-enc", h("select", { id: "fa-enc", onchange: ev => { guardar("enc", ev.target.value); desenhar(true); } },
+      Object.entries(ENCAMINHAMENTO).filter(([k]) => k !== "vincular" || c.falha_coletiva)
+        .map(([k, t]) => h("option", { value: k, selected: k === s.enc }, t + (k === c.sugestao.codigo ? " (sugerido)" : ""))))),
+    s.enc === "visita" ? campo("Data da visita", "fa-data", h("input", { id: "fa-data", type: "date", value: s.data, min: amanha().slice(0, 10),
+      onchange: ev => guardar("data", ev.target.value) })) : null,
+    s.enc === "visita" ? campo("Turno", "fa-turno", h("select", { id: "fa-turno", onchange: ev => guardar("turno", ev.target.value) },
+      opcoes(TURNO, s.turno))) : null,
+    h("label", { for: "fa-relato", class: "largo" }, "O que o cliente relata",
+      h("input", { id: "fa-relato", maxlength: "300", value: s.relato, placeholder: "ex.: internet caindo à noite",
+        oninput: ev => guardar("relato", ev.target.value) }), h("span", { class: "dica" }, AVISO_PESSOAL)),
+    muda ? h("label", { for: "fa-just", class: "largo" }, "Por que mudar a sugestão",
+      h("input", { id: "fa-just", required: "", maxlength: "300", value: s.just,
+        placeholder: "ex.: cliente já reiniciou o roteador duas vezes", oninput: ev => guardar("just", ev.target.value) }),
+      h("span", { class: "dica" }, "Fica registrado para comparar a sugestão com o que foi decidido")) : null,
+    h("div", { class: "form-fim" }, h("button", { class: "btn primary", type: "submit" }, icone("check"), "Registrar atendimento")));
+}
+
+function tabelaAtendimentos(lista, comCliente = true) {
+  return h("table", { class: "tabela cartoes" },
+    h("thead", {}, h("tr", {}, ["Código", comCliente ? "Cliente" : null, "Estado", "Encaminhamento", "Visita", "Aberto"]
+      .filter(Boolean).map(t => h("th", {}, t)))),
+    h("tbody", {}, lista.map(a => h("tr", { class: "clicavel", onclick: () => { location.hash = "#/atendimento/" + a.id; } },
+      celula("Código", h("a", { href: "#/atendimento/" + a.id }, a.code)),
+      comCliente ? celula("Cliente", h("a", { href: ligacaoCliente(a.cliente_id), onclick: ev => ev.stopPropagation() }, a.cliente)) : null,
+      celula("Estado", estadoAtdChip(a.estado)),
+      celula("Encaminhamento", h("span", { class: "chips" }, ENCAMINHAMENTO[a.encaminhamento],
+        a.encaminhamento !== a.sugestao ? chip("sugerido: " + ENCAMINHAMENTO[a.sugestao], "mute") : null,
+        a.incident_code ? chip(a.incident_code, "bad") : null)),
+      celula("Visita", a.data_visita ? diaMes(a.data_visita) + (a.turno ? " · " + TURNO[a.turno] : "") : "—"),
+      celula("Aberto", quando(a.aberto_em) + " · " + a.aberto_por)))));
+}
+
+async function telaCliente(id) {
+  const voltar = h("a", { class: "btn", href: "#/clientes" }, icone("voltar"), "Clientes");
+  let c;
+  try {
+    if (!/^\d+$/.test(id || "")) throw new Error("Cliente inválido");
+    c = await api("/clientes/" + id);
+  } catch (e) {
+    if (!state.user) throw e;
+    return shell("Cliente", "", [voltar], h("div", { class: "card" }, vazio("erro", "Não foi possível abrir o cliente", e.message)), "clientes");
+  }
+  const pode = podeEditarClientes();
+  const info = linhas => h("dl", { class: "info" }, linhas.filter(Boolean).flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
+  const caminho = c.caminho.length ? h("span", { class: "caminho" }, c.caminho.slice().reverse().flatMap((n, i) =>
+    [i ? h("span", { class: "muted", "aria-hidden": "true" }, " → ") : null, h("a", { href: ligacao(n) }, n)])) : "—";
+  const coletiva = c.falha_coletiva ? h("div", { class: "notice bad", role: "status" }, icone("alerta"), h("span", {},
+    h("strong", {}, "Falha em andamento em " + c.falha_coletiva.raiz + ": "),
+    h("a", { href: "#/incidente/" + c.falha_coletiva.id }, c.falha_coletiva.code + " · " + c.falha_coletiva.priority),
+    c.falha_coletiva.causa_provavel ? " · " + c.falha_coletiva.causa_provavel : "",
+    ". Diga ao cliente que é uma falha geral, já em atendimento; não abra chamado duplicado.")) : null;
+  const conexao = h("div", { class: "card conexao " + c.cor },
+    h("div", { class: "card-cab" }, h("h3", {}, icone("pulso"), "Conexão"), corChip(c.cor)),
+    h("p", { class: "conexao-linha" }, textoConexao(c)),
+    h("p", { class: "muted" }, c.porque),
+    info([
+      ["ONU", c.onu ? h("span", {}, h("span", { class: "mono" }, c.onu), c.modelo ? " · " + c.modelo : "") : "—"],
+      ["Caminho", caminho],
+      ["Quedas em 24 h", String(c.quedas_24h)],
+      c.status === "offline" && c.motivo_texto ? ["Motivo da queda", c.motivo_texto] : null,
+      ["Última leitura", quando(c.ultima_leitura)],
+    ]));
+  const cadastro = state.editarCliente === c.id && pode
+    ? h("div", { class: "card" }, h("div", { class: "card-cab" }, h("h3", {}, "Editar cadastro"),
+        botao("Cancelar", () => { state.editarCliente = null; desenhar(); }, "ghost", "fechar")),
+      formularioCliente(state.pontosCache || [], c, () => { state.editarCliente = null; toast("Cadastro salvo.", "ok"); desenhar(); }))
+    : h("div", { class: "card" }, h("div", { class: "card-cab" }, h("h3", {}, "Cadastro"),
+        pode ? botao("Editar", async () => { state.pontosCache = await api("/clientes/pontos"); state.editarCliente = c.id; desenhar(); },
+          "ghost", "reparar") : null),
+      info([["Código no ERP", h("strong", {}, c.codigo)], ["Plano", c.plano || "—"],
+        ["Situação", SITUACAO_CLIENTE[c.situacao] || c.situacao], ["Ligada na", c.ponto || "—"]]),
+      h("p", { class: "dica" }, "Nome, CPF, telefone e endereço: consulte no ERP pelo código."));
+  const quedas = c.quedas.length ? h("table", { class: "tabela cartoes" },
+      h("thead", {}, h("tr", {}, ["Início", "Duração", "Motivo"].map(t => h("th", {}, t)))),
+      h("tbody", {}, c.quedas.map(q => h("tr", {}, celula("Início", quando(q.inicio)),
+        celula("Duração", q.fim ? duracaoCurta(q.duracao_s) : chip("em andamento", "bad")),
+        celula("Motivo", q.motivo ? MOTIVO_CURTO[q.motivo] : "—")))))
+    : h("p", { class: "muted" }, "Nenhuma queda nos últimos 30 dias.");
+  const sinal = h("div", { class: "card" },
+    h("div", { class: "card-cab" }, h("h3", {}, icone("pulso"), "Sinal óptico (RX) · 7 dias"),
+      h("span", { class: "muted" }, "faixa amarela: degradado · vermelha: abaixo do mínimo")),
+    graficoSinal(c.sinal, c.limites));
+  const sug = c.sugestao;
+  const atend = h("div", { class: "card" },
+    h("div", { class: "card-cab" }, h("h3", {}, icone("fone"), "Atendimento")),
+    h("div", { class: "notice info" }, icone("info"), h("span", {}, h("strong", {}, "Sugestão: " + sug.titulo + ". "), sug.texto)),
+    pode && c.situacao !== "cancelado" ? h("details", { class: "dobra-interna", open: state.faAberto === c.id ? "" : false,
+        ontoggle: ev => { state.faAberto = ev.target.open ? c.id : null; } },
+      h("summary", {}, icone("mais"), "Registrar atendimento"), formAtendimento(c)) : null,
+    c.atendimentos.length ? h("div", { class: "tabela-caixa secao" }, tabelaAtendimentos(c.atendimentos, false))
+      : h("p", { class: "muted secao" }, "Nenhum atendimento registrado para este cliente."));
+  const simular = state.user.role === "noc" && c.onu ? h("div", { class: "card" },
+    h("h3", {}, icone("raio"), "Simulação (laboratório)"),
+    h("p", { class: "muted" }, "Mexe só na ONU deste cliente, no simulador de OLT. Avance o ciclo para a coleta ler."),
+    h("div", { class: "chips" },
+      botao("Fibra rompida (LOS)", () => simular("/simulate/onu/" + c.id + "/los", "ONU com LOS. Avance o ciclo."), "danger", "raio"),
+      botao("Falta de energia", () => simular("/simulate/onu/" + c.id + "/energia", "ONU sem energia. Avance o ciclo."), "ghost", "raio"),
+      botao("Sinal degradado", () => simular("/simulate/onu/" + c.id + "/atenuar", "Sinal 7 dB pior. Avance o ciclo."), "ghost", "pulso"),
+      botao("Normalizar", () => simular("/simulate/onu/" + c.id + "/normal", "ONU normal. Avance o ciclo."), "ghost", "reparar"),
+      botao("Avançar ciclo", () => simular("/simulate/ciclo", "Ciclo avançado"), "primary", "avancar"))) : null;
+  return shell("Cliente " + c.codigo, textoConexao(c), [voltar], [
+    coletiva,
+    h("div", { class: "grid cols" }, conexao, cadastro),
+    sinal,
+    atend,
+    h("div", { class: "card" }, h("h3", {}, "Últimas quedas"), quedas),
+    simular,
+  ], "clientes");
+}
+
+function duracaoCurta(seg) {
+  if (seg < 60) return seg + " s";
+  if (seg < 3600) return Math.round(seg / 60) + " min";
+  return Math.floor(seg / 3600) + " h " + Math.round((seg % 3600) / 60) + " min";
+}
+
+// ---------- atendimentos ----------
+async function telaAtendimentos() {
+  const tecnico = state.user.role === "tecnico";
+  state.fatd ||= "abertos";
+  const filtros = { abertos: "Abertos", visita: "Visitas", vinculado: "Vinculados à rede", escalado: "Escalados",
+                    resolvido: "Resolvidos", cancelado: "Cancelados", "": "Todos" };
+  const [lista, met] = await Promise.all([api("/atendimentos" + (state.fatd ? "?estado=" + state.fatd : "")),
+    tecnico ? Promise.resolve(null) : api("/atendimentos/metricas")]);
+  const seletor = h("select", { "aria-label": "Filtro", onchange: ev => { state.fatd = ev.target.value; desenhar(); } },
+    Object.entries(filtros).map(([v, t]) => h("option", { value: v, selected: v === state.fatd }, t)));
+  const pct = v => (v == null ? "—" : v.toLocaleString("pt-BR") + "%");
+  const metricas = met ? h("div", { class: "grid kpis" },
+    h("div", { class: "card kpi " + (met.acerto_sugestao == null ? "" : met.acerto_sugestao >= 80 ? "ok" : "warn") },
+      h("span", {}, "Acerto da sugestão"), h("span", { class: "kpi-ic" }, icone("check")), h("strong", {}, pct(met.acerto_sugestao)),
+      h("small", {}, met.avaliados ? "Em " + met.avaliados + " atendimento(s) com diagnóstico" : "Aparece quando houver atendimentos resolvidos")),
+    h("div", { class: "card kpi" }, h("span", {}, "NOC seguiu a sugestão"), h("span", { class: "kpi-ic" }, icone("pessoas")),
+      h("strong", {}, pct(met.concordancia_noc)), h("small", {}, met.total + " atendimento(s) no total")),
+    h("div", { class: "card kpi " + (met.visitas_evitaveis ? "warn" : "") }, h("span", {}, "Visitas que não precisavam"),
+      h("span", { class: "kpi-ic" }, icone("casa")), h("strong", {}, met.visitas_evitaveis + " de " + met.visitas),
+      h("small", {}, "O técnico achou um defeito que se resolvia à distância ou na rede")),
+    h("div", { class: "card kpi " + (met.abertos ? "warn" : "ok") }, h("span", {}, "Em aberto"), h("span", { class: "kpi-ic" }, icone("relogio")),
+      h("strong", {}, String(met.abertos)), h("small", {}, "Tentativa remota, visita, vinculados e escalados"))) : null;
+  return shell(tecnico ? "Minha fila de campo" : "Atendimentos",
+    tecnico ? "Visitas e pedidos escalados; pensada para o celular" : "Pedidos dos clientes, com a sugestão do sistema e a decisão do NOC",
+    [seletor], [
+      metricas,
+      h("div", { class: "card" }, h("div", { class: "card-cab" }, h("h3", {}, icone("fone"), lista.length + " atendimento(s)")),
+        lista.length ? h("div", { class: "tabela-caixa" }, tabelaAtendimentos(lista))
+          : vazio("ok", "Nada neste filtro", tecnico ? "Nenhuma visita na fila." : "Os pedidos são registrados na ficha do cliente.")),
+    ], "atendimentos");
+}
+
+function acoesAtendimento(a) {
+  const papel = state.user.role;
+  const aberto = ["remoto", "orientacao", "visita", "vinculado", "escalado"].includes(a.estado);
+  if (!aberto) return null;
+  const doNoc = ["noc", "gestor"].includes(papel);
+  const campo_ = ["visita", "escalado"].includes(a.estado);
+  const acoes = {};
+  if (doNoc && a.estado !== "visita") acoes.visita = "Encaminhar para visita";
+  if (doNoc && a.estado !== "vinculado") acoes.vincular = "Vincular à falha de rede";
+  if (papel === "tecnico" && campo_ && !a.tecnico) acoes.assumir = "Assumir a visita";
+  if ((doNoc || (papel === "tecnico" && campo_)) && a.estado === "visita") acoes.ausente = "Cliente ausente (reagendar)";
+  if ((doNoc || (papel === "tecnico" && campo_)) && a.estado !== "vinculado" && a.estado !== "escalado") acoes.escalar = "Escalar para a rede";
+  if (doNoc || (papel === "tecnico" && campo_)) acoes.resolver = "Resolver";
+  if (doNoc) acoes.cancelar = "Cancelar";
+  const nomes = Object.keys(acoes);
+  if (!nomes.length) return null;
+  const s = state.aa && state.aa.id === a.id && acoes[state.aa.acao] ? state.aa
+    : (state.aa = { id: a.id, acao: nomes.includes("resolver") ? "resolver" : nomes[0], nota: "", diag: "", sol: "", data: amanha(), turno: "manha" });
+  const g = (k, v) => { s[k] = v; };
+  const precisaNota = ["escalar", "cancelar"].includes(s.acao);
+  return h("div", { class: "card" }, h("h3", {}, "Ações"),
+    h("form", { class: "form", onsubmit: ev => {
+        ev.preventDefault();
+        enviar(ev.target, async () => {
+          await api("/atendimentos/" + a.id + "/" + s.acao, { method: "POST", json: {
+            nota: s.nota || null, diagnostico: s.acao === "resolver" ? s.diag : null, solucao: s.acao === "resolver" ? s.sol || null : null,
+            data_visita: s.acao === "visita" ? s.data || null : null, turno: s.acao === "visita" ? s.turno : null } });
+          toast(acoes[s.acao] + ": feito.", "ok");
+          state.aa = null;
+          desenhar();
+        });
+      } },
+      campo("Ação", "aa-acao", h("select", { id: "aa-acao", onchange: ev => { g("acao", ev.target.value); desenhar(true); } },
+        nomes.map(k => h("option", { value: k, selected: k === s.acao }, acoes[k])))),
+      s.acao === "visita" ? campo("Data", "aa-data", h("input", { id: "aa-data", type: "date", value: s.data, min: amanha(),
+        onchange: ev => g("data", ev.target.value) })) : null,
+      s.acao === "visita" ? campo("Turno", "aa-turno", h("select", { id: "aa-turno", onchange: ev => g("turno", ev.target.value) },
+        opcoes(TURNO, s.turno))) : null,
+      s.acao === "resolver" ? campo("O que foi encontrado", "aa-diag", h("select", { id: "aa-diag", required: "",
+        onchange: ev => g("diag", ev.target.value) }, opcoes(DIAGNOSTICO, s.diag, "Escolha…")),
+        "Compara com a sugestão do sistema") : null,
+      s.acao === "resolver" ? h("label", { for: "aa-sol", class: "largo" }, "Solução",
+        h("input", { id: "aa-sol", maxlength: "300", value: s.sol, placeholder: "ex.: conector limpo e drop refeito",
+          oninput: ev => g("sol", ev.target.value) })) : null,
+      h("label", { for: "aa-nota", class: "largo" }, precisaNota ? "Descrição (obrigatória)" : "Observação",
+        h("input", { id: "aa-nota", maxlength: "300", value: s.nota, required: precisaNota ? "" : false,
+          placeholder: s.acao === "escalar" ? "ex.: CTO sem sinal na porta 3" : s.acao === "resolver"
+            ? "obrigatória se a conexão não estiver verde" : "", oninput: ev => g("nota", ev.target.value) }),
+        h("span", { class: "dica" }, AVISO_PESSOAL)),
+      h("div", { class: "form-fim" }, h("button", { class: "btn primary", type: "submit" }, icone("check"), acoes[s.acao]))));
+}
+
+async function telaAtendimento(id) {
+  const voltar = h("a", { class: "btn", href: "#/atendimentos" }, icone("voltar"), "Atendimentos");
+  let a;
+  try {
+    if (!/^\d+$/.test(id || "")) throw new Error("Atendimento inválido");
+    a = await api("/atendimentos/" + id);
+  } catch (e) {
+    if (!state.user) throw e;
+    return shell("Atendimento", "", [voltar], h("div", { class: "card" }, vazio("erro", "Não foi possível abrir o atendimento", e.message)), "atendimentos");
+  }
+  const r = a.retrato || {};
+  const info = linhas => h("dl", { class: "info" }, linhas.filter(Boolean).flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
+  return shell(a.code + " · cliente " + a.cliente, "Aberto em " + quando(a.aberto_em) + " por " + a.aberto_por + " · " + CANAL[a.canal],
+    [voltar, h("a", { class: "btn primary", href: ligacaoCliente(a.cliente_id) }, icone("casa"), "Ficha do cliente")], [
+      h("div", { class: "chips" }, estadoAtdChip(a.estado), chip(ENCAMINHAMENTO[a.encaminhamento], "info"),
+        a.sugestao !== a.encaminhamento ? chip("Sugerido: " + ENCAMINHAMENTO[a.sugestao], "mute") : chip("Seguiu a sugestão", "ok"),
+        a.acertou === true ? chip("Sugestão confirmada pelo diagnóstico", "ok") : a.acertou === false ? chip("Sugestão não bateu com o diagnóstico", "warn") : null),
+      h("div", { class: "grid cols" },
+        h("div", { class: "card" }, h("h3", {}, "Retrato da conexão na abertura"), info([
+          ["Cor", h("span", { class: "chips" }, corChip(r.cor), h("span", {}, r.porque || ""))],
+          ["ONU", h("span", { class: "mono" }, r.onu || "—")],
+          ["Ligada na", r.ponto || "—"],
+          ["Sinal", dbm(r.rx_dbm)],
+          ["Quedas em 24 h", String(r.quedas_24h ?? "—")],
+          r.falha_coletiva ? ["Falha coletiva", r.falha_coletiva] : null])),
+        h("div", { class: "card" }, h("h3", {}, "Pedido"), info([
+          ["Relato", a.relato || "—"],
+          a.justificativa ? ["Mudou a sugestão porque", a.justificativa] : null,
+          a.incident_code ? ["Chamado de rede", h("a", { href: "#/incidente/" + a.incident_id }, a.incident_code)] : null,
+          a.data_visita ? ["Visita", diaMes(a.data_visita) + (a.turno ? " · " + TURNO[a.turno] : "")] : null,
+          a.tecnico ? ["Técnico", a.tecnico] : null,
+          a.diagnostico ? ["Encontrado", DIAGNOSTICO[a.diagnostico]] : null,
+          a.solucao ? ["Solução", a.solucao] : null,
+          a.cor_ao_fechar ? ["Conexão ao fechar", corChip(a.cor_ao_fechar)] : null]))),
+      acoesAtendimento(a),
+      h("div", { class: "card" }, h("h3", {}, "Linha do tempo"),
+        h("ol", { class: "linha" }, a.eventos.map(e => h("li", {}, h("time", {}, quando(e.at) + " · " + e.autor), h("span", {}, e.descricao))))),
+    ], "atendimentos");
+}
+
+// ---------- resumo no painel e nos equipamentos ----------
+function cardAcesso(res) {
+  if (!res || !res.clientes) return null;
+  const t = res.totais;
+  const irPara = ponto => () => { state.cf = { q: "", cor: "", situacao: "", ponto }; };
+  const piores = res.portas.length ? res.portas : res.ctos;
+  const linhas = piores.slice(0, 6);
+  return h("div", { class: "card" },
+    h("div", { class: "card-cab" }, h("h3", {}, icone("casa"), "Rede de acesso: " + res.clientes + " clientes"),
+      h("a", { href: "#/clientes", onclick: irPara("") }, "Ver clientes", icone("seta"))),
+    h("div", { class: "chips" }, Object.entries(COR_CLIENTE).map(([k, [rot, cor]]) => chip(rot + ": " + t[k], t[k] || k === "verde" ? cor : "mute"))),
+    res.preventivos.map(p => h("div", { class: "notice warn" }, icone("alerta"), h("span", {},
+      h("strong", {}, "Manutenção preventiva em " + p.ponto + ": "), p.motivo + ". Possível splitter, conector ou fibra degradando. ",
+      h("a", { href: "#/clientes", onclick: irPara(p.ponto) }, "Ver clientes")))),
+    h("p", { class: "muted" }, "Portas ordenadas pelas piores. Uma ONU caída sozinha não abre chamado; metade ou mais das ONUs de uma CTO ou porta PON, sim."),
+    linhas.length ? h("div", { class: "tabela-caixa secao" }, h("table", { class: "tabela cartoes" },
+      h("thead", {}, h("tr", {}, ["Ponto", "OLT", "Online", "Offline", "Sinal fraco", "Sem leitura", "Sinal médio"]
+        .map(x => h("th", { class: ["Online", "Offline", "Sinal fraco", "Sem leitura"].includes(x) ? "num" : false }, x)))),
+      h("tbody", {}, linhas.map(p => h("tr", {},
+        celula("Ponto", h("a", { href: "#/clientes", onclick: irPara(p.ponto) }, h("strong", {}, p.ponto))),
+        celula("OLT", p.olt || "—"),
+        Object.assign(celula("Online", p.online + " / " + p.total), { className: "num" }),
+        Object.assign(celula("Offline", p.offline ? chip(String(p.offline), "bad") : "0"), { className: "num" }),
+        Object.assign(celula("Sinal fraco", p.sinal_fraco ? chip(String(p.sinal_fraco), "warn") : "0"), { className: "num" }),
+        Object.assign(celula("Sem leitura", String(p.sem_leitura)), { className: "num" }),
+        celula("Sinal médio", dbm(p.media_rx))))))) : null);
+}
+
+async function cardPontoAcesso(d) {
+  if (!["olt", "pon", "cto"].includes(d.type)) return null;
+  const l = await api("/clientes?ponto=" + encodeURIComponent(d.name)).catch(() => null);
+  if (!l || !l.total) return null;
+  const sim = state.user.role === "noc" && d.type !== "olt";
+  const nome = encodeURIComponent(d.name);
+  return h("div", { class: "card" },
+    h("div", { class: "card-cab" }, h("h3", {}, icone("casa"), "Clientes neste ponto: " + l.total),
+      h("a", { href: "#/clientes", onclick: () => { state.cf = { q: "", cor: "", situacao: "", ponto: d.name }; } }, "Ver lista", icone("seta"))),
+    h("div", { class: "chips" }, Object.entries(COR_CLIENTE).map(([k, [rot, cor]]) => chip(rot + ": " + l.por_cor[k], l.por_cor[k] ? cor : "mute"))),
+    sim ? h("div", { class: "chips" }, h("span", { class: "rotulo muted" }, "Simulação nas ONUs:"),
+      botao("Falta de energia", () => simular("/simulate/ponto/" + nome + "/energia", "ONUs de " + d.name + " sem energia. Avance os ciclos."), "danger", "raio"),
+      botao("Degradar sinal", () => simular("/simulate/ponto/" + nome + "/atenuar", "Sinal das ONUs de " + d.name + " 8 dB pior. Avance o ciclo."), "ghost", "pulso"),
+      botao("Normalizar ONUs", () => simular("/simulate/ponto/" + nome + "/normal", "ONUs de " + d.name + " normais. Avance os ciclos."), "ghost", "reparar")) : null);
+}
+
+async function cardAtendimentosDoIncidente(d) {
+  const lista = await api("/incidents/" + d.id + "/atendimentos").catch(() => []);
+  if (!lista.length) return null;
+  const vinculados = lista.filter(a => a.estado === "vinculado");
+  const podeFechar = ["noc", "gestor"].includes(state.user.role) && !ATIVOS.includes(d.status) && vinculados.length;
+  return h("div", { class: "card" },
+    h("div", { class: "card-cab" }, h("h3", {}, icone("fone"), "Pedidos de clientes vinculados (" + lista.length + ")"),
+      podeFechar ? botao("Fechar os que voltaram ao verde", async () => {
+        try {
+          const r = await api("/incidents/" + d.id + "/atendimentos/fechar-verdes", { method: "POST" });
+          toast(r.fechados.length + " fechado(s)" + (r.pendentes.length ? "; " + r.pendentes.length + " continuam com problema e ficaram abertos" : "") + ".", "ok");
+        } catch (e) { toast(e.message); }
+        desenhar();
+      }, "primary", "check") : null),
+    ATIVOS.includes(d.status) && vinculados.length ? h("p", { class: "muted" },
+      "Quando a falha for resolvida, feche em lote os pedidos cujo cliente voltou ao verde. Os outros tinham outro defeito.") : null,
+    h("div", { class: "tabela-caixa" }, tabelaAtendimentos(lista)));
 }
 
 // ---------- roteamento ----------
@@ -1681,6 +2260,10 @@ function telaPorRota(nome, arg) {
     case "usuarios": return state.user.role === "gestor" ? telaUsuarios() : telaDashboard();
     case "importar": return ["noc", "gestor"].includes(state.user.role) ? telaImportar() : telaDashboard();
     case "equipamento": return telaEquipamento(arg);
+    case "clientes": return telaClientes();
+    case "cliente": return telaCliente(arg);
+    case "atendimentos": return telaAtendimentos();
+    case "atendimento": return telaAtendimento(arg);
     case "coletores": return ["noc", "gestor"].includes(state.user.role) ? telaColetores() : telaDashboard();
     case "backup": return ["noc", "gestor"].includes(state.user.role) && daPlataforma() ? telaBackup() : telaDashboard();
     case "notificacoes": return ["noc", "gestor"].includes(state.user.role) ? telaNotificacoes() : telaDashboard();
@@ -1713,6 +2296,9 @@ async function desenhar(silencioso = false) {
       if (nome !== "conta") { state.config2fa = null; state.codigosRec = null; }   // segredo e códigos não ficam na memória
       if (nome !== "notificacoes") state.destino = null;
       if (nome !== "importar") { state.erpTexto = state.erpColunas = state.erp = null; }   // o relatório não fica na memória
+      if (nome !== "clientes") state.ciTexto = null;                                        // nem a lista de clientes
+      if (nome !== "cliente") { state.fa = null; state.editarCliente = null; }
+      if (nome !== "atendimento") state.aa = null;
       const tela = await telaPorRota(nome, arg);
       if (minha === sequencia) {
         raiz.replaceChildren(tela);
@@ -1732,7 +2318,9 @@ setInterval(() => {
   const digitando = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement && document.activeElement.tagName);
   const menuAberto = document.querySelector(".layout.aberto");
   if (!state.user || document.hidden || digitando || menuAberto || state.tokenNovo || state.revogar || state.destino
-      || location.hash.startsWith("#/usuarios") || location.hash.startsWith("#/importar")) return;
+      || location.hash.startsWith("#/usuarios") || location.hash.startsWith("#/importar")
+      || location.hash.startsWith("#/clientes") || location.hash.startsWith("#/atendimento/")
+      || (location.hash.startsWith("#/cliente/") && (state.faAberto || state.editarCliente))) return;
   desenhar(true);
 }, 10000);
 desenhar();

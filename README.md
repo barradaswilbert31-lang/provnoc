@@ -8,6 +8,7 @@ Plataforma web de monitoramento, topologia e chamados para provedores de interne
 - Protótipo no Figma: https://www.figma.com/design/bdWdVrkdfeRlxgaIA9QNUj/Plataforma-NOC-para-Provedores---Prot%C3%B3tipo?node-id=0-1&t=hPGgmwlHQbTNNEcP-1
 - Documento técnico (v5.5): [PDF](docs/ProvNOC-Documento-Tecnico-Completo.pdf) · [Word](docs/ProvNOC-Documento-Tecnico-Completo.docx)
 - Plano do piloto num provedor real: [docs/piloto/plano-do-piloto.md](docs/piloto/plano-do-piloto.md)
+- Monitoramento de clientes, cadastro e atendimento (plano v2 e o que foi feito): [PDF](docs/plano-clientes/plano-de-evolucao.pdf) · [texto](docs/plano-clientes/plano-de-evolucao.md)
 - Tutorial em vídeo (10 capítulos, 50 min) e guias: [docs/tutorial/README.md](docs/tutorial/README.md) (os vídeos ficam fora do git)
 
 ## Equipe
@@ -129,6 +130,22 @@ Quando a mesma causa raiz volta a cair até **30 minutos** depois de o chamado i
 - **Avisos:** a 1ª e a 2ª reabertura avisam ("chamado reaberto"). Na **3ª**, o chamado vira **oscilando**, com um único aviso. Daí em diante, as idas e vindas desse chamado não mandam mais mensagens; ele continua no painel, com o chip "Oscilando".
 - **Novo chamado:** um chamado já fechado pelo técnico, ou resolvido há mais de 30 minutos, dá lugar a um chamado novo.
 - **Métricas:** os alertas de todas as quedas ficam no mesmo chamado. Cinco quedas da OLT-02 dão 25 alertas e 1 chamado.
+
+## Clientes, ONUs e atendimento (rede de acesso FTTH)
+
+Cada cliente tem um cadastro técnico **pseudonimizado** (código no ERP, plano, situação e a ONU, ligada numa CTO ou porta PON) e uma cor que resume a conexão:
+- verde: online e com sinal bom;
+- amarelo: sinal degradado ou quedas repetidas;
+- vermelho: offline ou sinal fora da faixa;
+- cinza: sem leitura.
+
+As ONUs de cada OLT são lidas a cada ciclo pelo adaptador do fabricante (no laboratório, o simulador de OLT).
+
+- **Correlação:** uma ONU caída sozinha não abre chamado. Uma CTO ou porta PON com metade ou mais das ONUs fora do ar abre **um** chamado de rede, com a causa provável: *dying gasp* em massa indica falta de energia; LOS em massa indica fibra ou splitter.
+- **Atendimento:** a ficha do cliente sugere o encaminhamento (vincular à falha de rede, tentativa remota, orientar ou visita). O NOC decide, justificando se mudar. O técnico resolve pela fila de campo, e o sistema compara o sugerido com o encontrado.
+- **Demonstração:** `python -m app.cli ftth-demo` cria o provedor "Demonstração FTTH" (2 OLTs, 8 portas PON, 16 CTOs, 240 clientes) com usuários `gestor.ftth`, `noc.ftth` e `tecnico.ftth`. As senhas aparecem uma vez. Esse provedor não envia avisos. Para recriar: `--recriar`; para apagar: `--apagar`.
+
+O roteiro completo está no [plano](docs/plano-clientes/plano-de-evolucao.md).
 
 ## Clientes por CTO pelo relatório do ERP
 

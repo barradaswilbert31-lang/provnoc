@@ -48,6 +48,9 @@ def restore_all(engine: Engine, provedor: int | None = None) -> None:
                      {"p": provedor})
         conn.execute(text(f"DELETE FROM alerts WHERE {dos_equipamentos}"), {"p": provedor})
         conn.execute(text(f"DELETE FROM measurements WHERE {dos_equipamentos}"), {"p": provedor})
+        # rede de acesso: as ONUs voltam ao normal no próximo ciclo
+        conn.execute(text("UPDATE onus SET sim_falha = NULL, sim_atenuacao = 0 "
+                          "WHERE provedor_id = :p AND (sim_falha IS NOT NULL OR sim_atenuacao <> 0)"), {"p": provedor})
 
 
 TODOS = "todos"   # o agendador roda o ciclo de cada provedor ativo

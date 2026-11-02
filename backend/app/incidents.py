@@ -2,7 +2,7 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Engine
 
 from .correlation import correlate, isolados, orfaos, priority, ramo_afetado, root_causes
-from . import manutencao
+from . import acesso, manutencao
 from .notificacoes import enfileirar, link
 from .provedores import principal
 from .repository import load_rede, provedores_do_ciclo
@@ -44,7 +44,7 @@ def _sincronizar(engine: Engine, provedor: int) -> list[str]:
         ativos = {
             r.root: r
             for r in conn.execute(text(
-                "SELECT i.id, d.name AS root, i.clients, i.suppressed_count, i.reaberturas, i.tipo "
+                "SELECT i.id, d.name AS root, i.clients, i.suppressed_count, i.reaberturas, i.tipo, i.causa_provavel "
                 "FROM incidents i JOIN devices d ON d.id = i.root_device_id "
                 f"WHERE i.provedor_id = :p AND i.status IN {ATIVOS}"
             ), {"p": provedor}).all()
@@ -52,8 +52,10 @@ def _sincronizar(engine: Engine, provedor: int) -> list[str]:
 
         em_manutencao = manutencao.cobertos(conn, provedor, rede)
         sem_pai = set(orfaos(rede))
+        onus = acesso.contagem_por_ponto(conn, provedor, rede) if achados else {}
         for root, inc in achados.items():
             n_sup = len(inc.suppressed)
+            causa = acesso.causa_provavel(onus.get(root))
             if root not in ativos and root in em_manutencao:
                 # manutenção programada: mede e registra, mas não abre chamado nem avisa
                 resumo.append(f"{root} fora do ar em manutenção programada (sem chamado)")
@@ -72,17 +74,25 @@ def _sincronizar(engine: Engine, provedor: int) -> list[str]:
                     _evento(conn, alvo, f"Impacto atualizado: {inc.clients} clientes, "
                                         f"{n_sup} dependentes suprimidos")
                     resumo.append(f"{codigo(alvo)} atualizado ({inc.clients} clientes)")
+                if causa and causa != ativos[root].causa_provavel:
+                    conn.execute(text("UPDATE incidents SET causa_provavel = :c WHERE id = :i"), {"c": causa, "i": alvo})
+                    _evento(conn, alvo, f"ONUs: {causa}")
             elif (recente := _resolvido_ha_pouco(conn, provedor, root)) is not None:
                 alvo = _reabrir(conn, provedor, recente, root, "queda", inc.clients, n_sup, inc.priority, resumo)
+                if causa:
+                    conn.execute(text("UPDATE incidents SET causa_provavel = :c WHERE id = :i"), {"c": causa, "i": alvo})
             else:
                 alvo = conn.execute(
-                    text("INSERT INTO incidents (provedor_id, root_device_id, priority, clients, suppressed_count) "
-                         "SELECT provedor_id, id, :pr, :c, :s FROM devices WHERE provedor_id = :p AND name = :n "
-                         "RETURNING id"),
-                    {"pr": inc.priority, "c": inc.clients, "s": n_sup, "n": root, "p": provedor}).scalar_one()
+                    text("INSERT INTO incidents (provedor_id, root_device_id, priority, clients, suppressed_count, "
+                         "causa_provavel) SELECT provedor_id, id, :pr, :c, :s, :cp FROM devices "
+                         "WHERE provedor_id = :p AND name = :n RETURNING id"),
+                    {"pr": inc.priority, "c": inc.clients, "s": n_sup, "n": root, "p": provedor,
+                     "cp": causa}).scalar_one()
                 pai = rede[root].parent
                 _evento(conn, alvo, f"Causa raiz identificada: {root}"
                                     + (f" (pai {pai} online)" if pai else " (sem pai)"))
+                if causa:
+                    _evento(conn, alvo, f"ONUs: {causa}")
                 if inc.suppressed:
                     _evento(conn, alvo, f"{n_sup} dependentes suprimidos: "
                                         + ", ".join(sorted(inc.suppressed)))
@@ -99,6 +109,7 @@ def _sincronizar(engine: Engine, provedor: int) -> list[str]:
                            f"{codigo(alvo)} aberto: {root} fora do ar ({inc.priority})",
                            f"Causa raiz: {root}" + (f" (pai {pai} online)" if pai else "") + "\n"
                            f"Prioridade: {inc.priority}\nClientes afetados: {inc.clients}\n"
+                           + (f"ONUs: {causa}\n" if causa else "")
                            + (f"Dependentes suprimidos ({n_sup}): {', '.join(sorted(inc.suppressed))}\n" if n_sup else "")
                            + aviso_orfao + "Atribuído ao perfil NOC." + link(f"incidente/{alvo}"))
                 resumo.append(f"{codigo(alvo)} aberto: {root}, {inc.priority}, "
@@ -225,7 +236,7 @@ def listar(engine: Engine, provedor: int | None = None):
     with engine.connect() as conn:
         return conn.execute(text(
             "SELECT i.id, d.name AS root, i.status, i.priority, i.clients, i.suppressed_count, i.assigned_to, "
-            "i.reaberturas, i.tipo "
+            "i.reaberturas, i.tipo, i.causa_provavel "
             "FROM incidents i JOIN devices d ON d.id = i.root_device_id WHERE i.provedor_id = :p ORDER BY i.id"
         ), {"p": provedor or principal(conn)}).all()
 

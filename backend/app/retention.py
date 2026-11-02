@@ -20,4 +20,10 @@ def limpar(engine: Engine, dias: int) -> int:
         if n:
             audit("retencao", "sistema", "measurements",
                   f"{n} medições com mais de {dias} dias apagadas", conn=conn)
+        # rede de acesso: sinal das ONUs por 90 dias, quedas por 1 ano (prazos fixos do plano)
+        sinal = conn.execute(text("DELETE FROM onu_sinal WHERE at < now() - interval '90 days'")).rowcount
+        quedas = conn.execute(text("DELETE FROM onu_eventos WHERE at < now() - interval '365 days'")).rowcount
+        if sinal or quedas:
+            audit("retencao", "sistema", "onus", f"{sinal} leituras de sinal e {quedas} eventos de ONU antigos "
+                  "apagados", conn=conn)
     return n

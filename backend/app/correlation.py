@@ -12,6 +12,7 @@ class Node:
 
 
 Rede = dict[str, Node]
+PASSIVOS = ("cto", "pon")   # sem IP: o estado vem do pai ou das ONUs ligadas a eles
 
 
 @dataclass
@@ -125,7 +126,8 @@ def raiz_e_orfaos(pais: dict[str, str | None], tipos: dict[str, str]) -> tuple[s
 
     Entre os equipamentos sem pai, a raiz é o que tem mais equipamentos abaixo (o roteador de
     borda desempata); os outros sem pai são órfãos: provavelmente faltou cadastrar o pai, e uma
-    queda neles abriria chamado como se fossem a raiz. Uma CTO sem pai é sempre órfã (é passiva).
+    queda neles abriria chamado como se fossem a raiz. Uma CTO ou porta PON sem pai é sempre órfã
+    (são passivas).
     """
     filhos: dict[str, list[str]] = {}
     for n, p in pais.items():
@@ -142,7 +144,7 @@ def raiz_e_orfaos(pais: dict[str, str | None], tipos: dict[str, str]) -> tuple[s
                     fila.append(f)
         return total
 
-    sem_pai = [n for n, p in pais.items() if p is None and tipos.get(n) != "cto"]
+    sem_pai = [n for n, p in pais.items() if p is None and tipos.get(n) not in PASSIVOS]
     raiz = max(sem_pai, key=lambda n: (tamanho(n), tipos.get(n) == "router", n), default=None)
     orfaos = sorted(n for n, p in pais.items() if p is None and n != raiz)
     return raiz, orfaos

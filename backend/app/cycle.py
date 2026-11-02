@@ -1,6 +1,7 @@
 from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Engine
 
+from . import acesso
 from .correlation import alcancaveis, isolados
 from .incidents import sync_incidents, vincular_alertas
 from .provedores import principal
@@ -107,11 +108,14 @@ def _ciclo(engine: Engine, provedor: int, observacoes: dict[str, bool] | None, a
         linhas = conn.execute(text(
             "SELECT id, name, status, fail_streak, ok_streak, sim_fault, snmp_if_index, if_caida, if_fail_streak, "
             "if_ok_streak FROM devices WHERE provedor_id = :p ORDER BY name"), {"p": provedor}).all()
+        obs = {r.name: observacoes[r.name] if observacoes is not None and r.name in observacoes else not r.sim_fault
+               for r in linhas}
+        # rede de acesso: as ONUs de cada OLT que respondeu; uma CTO ou porta PON com metade ou
+        # mais das ONUs fora do ar conta como fora do ar (fibra rompida, splitter, energia)
+        resumo_onus, pelas_onus = acesso.coletar(conn, provedor, load_rede(engine, provedor), obs)
+        mudancas += resumo_onus
         for r in linhas:
-            if observacoes is not None and r.name in observacoes:
-                ok = observacoes[r.name]
-            else:
-                ok = not r.sim_fault
+            ok = obs[r.name] and r.name not in pelas_onus
             a = amostras.get(r.name, {})
             medicoes.append({"d": str(r.id), "ok": ok, "rtt": a.get("rtt_ms"),
                              "up": a.get("uptime_s"), "ifs": a.get("if_status")})

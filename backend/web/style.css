@@ -468,3 +468,34 @@ a.me-id:hover .me-chave, a.me-id.on .me-chave { color: #6cc0ec; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; }
 }
+
+/* ---------- rede de acesso: clientes, ficha e atendimento ---------- */
+.mono { font-family: var(--mono); font-size: 12.5px; }
+details.dobra > summary, details.dobra-interna > summary { cursor: pointer; list-style: none; display: flex; align-items: center;
+  gap: 8px; font: 600 15px/1.3 var(--font-display); color: var(--tx); }
+details.dobra > summary::-webkit-details-marker, details.dobra-interna > summary::-webkit-details-marker { display: none; }
+details.dobra > summary::after, details.dobra-interna > summary::after { content: "+"; margin-left: auto; color: var(--mu);
+  font-weight: 400; font-size: 18px; }
+details[open].dobra > summary::after, details[open].dobra-interna > summary::after { content: "−"; }
+details[open].dobra > summary { margin-bottom: 14px; }
+details.dobra-interna { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r); }
+details[open].dobra-interna > summary { margin-bottom: 12px; }
+details.dobra textarea { width: 100%; margin-top: 12px; }
+.filtros { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 6px; align-items: center; }
+.filtros input[type="search"] { flex: 1 1 220px; }
+button.chip { cursor: pointer; font: inherit; font-size: 12px; }
+button.chip.on { outline: 2px solid currentColor; outline-offset: 1px; }
+.form label.largo { grid-column: 1 / -1; }
+.conexao-linha { font: 650 20px/1.3 var(--font-display); letter-spacing: -.01em; margin: 10px 0 2px; }
+.conexao.verde .conexao-linha { color: var(--ok); }
+.conexao.amarelo .conexao-linha { color: var(--warn); }
+.conexao.vermelho .conexao-linha { color: var(--bad); }
+.conexao.cinza .conexao-linha { color: var(--mu); }
+.caminho { display: inline-flex; flex-wrap: wrap; gap: 2px; }
+.grafico-sinal { height: 190px; margin-top: 12px; }
+.g-grade { stroke: var(--line); stroke-width: 1; }
+.g-rotulo { fill: var(--mu); font-size: 10px; font-family: var(--font); font-variant-numeric: tabular-nums; }
+.g-faixa-warn { fill: var(--warn-soft); }
+.g-faixa-bad { fill: var(--bad-soft); }
+.g-linha { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.g-ponto { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
