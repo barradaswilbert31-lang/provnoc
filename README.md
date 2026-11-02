@@ -9,6 +9,7 @@ Plataforma web de monitoramento, topologia e chamados para provedores de interne
 - Documento técnico (v5.5): [PDF](docs/ProvNOC-Documento-Tecnico-Completo.pdf) · [Word](docs/ProvNOC-Documento-Tecnico-Completo.docx)
 - Plano do piloto num provedor real: [docs/piloto/plano-do-piloto.md](docs/piloto/plano-do-piloto.md)
 - Monitoramento de clientes, cadastro e atendimento (plano v2 e o que foi feito): [PDF](docs/plano-clientes/plano-de-evolucao.pdf) · [texto](docs/plano-clientes/plano-de-evolucao.md)
+- Tutorial em vídeo (10 capítulos, 50 min) e guias: [docs/tutorial/README.md](docs/tutorial/README.md) (os vídeos ficam fora do git)
 
 ## Equipe
 Wilbert Barradas, Ruberty Carlos, Daniel Mendes, Ana Keliny, João Freire
