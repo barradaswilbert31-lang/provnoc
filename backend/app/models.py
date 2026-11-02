@@ -1,10 +1,11 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -37,6 +38,12 @@ class Provedor(Base):
     # destino dos avisos deste provedor (o bot e o servidor de e-mail são da plataforma, no .env)
     telegram_chat_id: Mapped[str | None] = mapped_column(String(64))
     email_para: Mapped[str | None] = mapped_column(String(400))
+    # limites do sinal óptico (RX da ONU, em dBm) e de quedas para a cor de cada cliente; o padrão
+    # é a faixa comum do GPON classe B+ (sensibilidade perto de -28 dBm)
+    onu_rx_bom: Mapped[float] = mapped_column(Float, default=-25.0, server_default="-25")
+    onu_rx_min: Mapped[float] = mapped_column(Float, default=-27.0, server_default="-27")
+    onu_rx_max: Mapped[float] = mapped_column(Float, default=-8.0, server_default="-8")
+    onu_quedas_amarelo: Mapped[int] = mapped_column(Integer, default=3, server_default="3")
 
     __table_args__ = (
         # um único provedor da plataforma
@@ -71,9 +78,12 @@ class Device(Base):
     if_caida: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     if_fail_streak: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     if_ok_streak: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # só nas OLTs: como ler o estado das ONUs (app/adaptadores.py); vazio, a OLT não é lida
+    adaptador: Mapped[str | None] = mapped_column(String(20))
 
     __table_args__ = (
-        CheckConstraint("type IN ('router','pop','olt','cto','switch','radio')", name="ck_devices_type"),
+        CheckConstraint("type IN ('router','pop','olt','pon','cto','switch','radio')", name="ck_devices_type"),
+        CheckConstraint("adaptador IS NULL OR type = 'olt'", name="ck_devices_adaptador"),
         CheckConstraint("status IN ('up','down','unknown')", name="ck_devices_status"),
         CheckConstraint("clients >= 0", name="ck_devices_clients"),
         UniqueConstraint("provedor_id", "name", name="uq_devices_provedor_nome"),
@@ -105,6 +115,8 @@ class Incident(Base):
     reaberturas: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     # queda: a causa raiz está fora do ar; interface: está no ar, mas a interface monitorada caiu
     tipo: Mapped[str] = mapped_column(String(12), default="queda", server_default="queda")
+    # o que as ONUs contam da queda de uma CTO/porta PON (ex.: dying gasp em massa: falta de energia)
+    causa_provavel: Mapped[str | None] = mapped_column(String(200))
 
     __table_args__ = (
         CheckConstraint(
@@ -298,3 +310,135 @@ class Manutencao(Base):
         ForeignKeyConstraint(["device_id", "provedor_id"], ["devices.id", "devices.provedor_id"],
                              name="fk_manutencoes_equipamento_mesmo_provedor", ondelete="CASCADE"),
     )
+
+
+class Cliente(Base):
+    """Cadastro técnico do cliente, pseudonimizado: só o código do cliente no ERP, o plano e a
+    situação. Nome, CPF, telefone e endereço ficam no ERP do provedor (LGPD, minimização)."""
+    __tablename__ = "clientes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    provedor_id: Mapped[int] = _provedor()
+    codigo: Mapped[str] = mapped_column(String(40))          # código do cliente (ou do contrato) no ERP
+    plano: Mapped[str | None] = mapped_column(String(60))     # nome ou velocidade, sem valores
+    situacao: Mapped[str] = mapped_column(String(10), default="ativo", server_default="ativo")
+    criado_por: Mapped[str] = mapped_column(String(30))
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    alterado_por: Mapped[str | None] = mapped_column(String(30))
+    alterado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        UniqueConstraint("provedor_id", "codigo", name="uq_clientes_provedor_codigo"),
+        UniqueConstraint("id", "provedor_id", name="uq_clientes_id_provedor"),
+        CheckConstraint("situacao IN ('ativo','suspenso','cancelado')", name="ck_clientes_situacao"),
+    )
+
+
+class Onu(Base):
+    """ONU instalada: liga o cliente a uma CTO ou porta PON da topologia. Guarda também o estado
+    atual lido da OLT (uma linha por ONU, para as telas serem rápidas)."""
+    __tablename__ = "onus"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    provedor_id: Mapped[int] = _provedor()
+    numero_serie: Mapped[str] = mapped_column(String(16))
+    cliente_id: Mapped[int | None] = mapped_column(Integer, unique=True)
+    device_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)   # CTO ou porta PON
+    modelo: Mapped[str | None] = mapped_column(String(40))
+    # estado lido da OLT: online, offline ou sem_leitura (OLT inacessível ou ONU fora da leitura)
+    status: Mapped[str] = mapped_column(String(12), default="sem_leitura", server_default="sem_leitura")
+    motivo: Mapped[str | None] = mapped_column(String(12))     # da última queda: los, dying_gasp, desconhecido
+    rx_dbm: Mapped[float | None] = mapped_column(Float)
+    status_desde: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    ultima_leitura: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # simulação (laboratório): queda forçada e atenuação extra do sinal
+    sim_falha: Mapped[str | None] = mapped_column(String(12))
+    sim_atenuacao: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
+
+    __table_args__ = (
+        UniqueConstraint("provedor_id", "numero_serie", name="uq_onus_provedor_serie"),
+        ForeignKeyConstraint(["device_id", "provedor_id"], ["devices.id", "devices.provedor_id"],
+                             name="fk_onus_ponto_mesmo_provedor"),
+        ForeignKeyConstraint(["cliente_id", "provedor_id"], ["clientes.id", "clientes.provedor_id"],
+                             name="fk_onus_cliente_mesmo_provedor"),
+        CheckConstraint("status IN ('online','offline','sem_leitura')", name="ck_onus_status"),
+        CheckConstraint("motivo IS NULL OR motivo IN ('los','dying_gasp','desconhecido')", name="ck_onus_motivo"),
+        CheckConstraint("sim_falha IS NULL OR sim_falha IN ('los','dying_gasp')", name="ck_onus_sim_falha"),
+    )
+
+
+class OnuEvento(Base):
+    """Cada mudança de estado de uma ONU (o histórico de quedas do cliente). Guardado por 1 ano."""
+    __tablename__ = "onu_eventos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    onu_id: Mapped[int] = mapped_column(ForeignKey("onus.id", ondelete="CASCADE"))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    de: Mapped[str] = mapped_column(String(12))
+    para: Mapped[str] = mapped_column(String(12))
+    motivo: Mapped[str | None] = mapped_column(String(12))
+    rx_dbm: Mapped[float | None] = mapped_column(Float)
+
+    __table_args__ = (Index("ix_onu_eventos_onu_at", "onu_id", "at"),)
+
+
+class OnuSinal(Base):
+    """Histórico do sinal (RX). Para não crescer à toa, grava só quando o sinal muda 1 dB ou mais,
+    ou uma vez por hora. Guardado por 90 dias."""
+    __tablename__ = "onu_sinal"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    onu_id: Mapped[int] = mapped_column(ForeignKey("onus.id", ondelete="CASCADE"))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    rx_dbm: Mapped[float] = mapped_column(Float)
+
+    __table_args__ = (Index("ix_onu_sinal_onu_at", "onu_id", "at"),)
+
+
+class Atendimento(Base):
+    """Pedido de atendimento de um cliente: a sugestão do sistema, a decisão do NOC e o que o
+    técnico encontrou. Comparar sugerido, decidido e encontrado mostra se as regras acertam."""
+    __tablename__ = "atendimentos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    provedor_id: Mapped[int] = _provedor()
+    cliente_id: Mapped[int] = mapped_column(Integer, index=True)
+    aberto_por: Mapped[str] = mapped_column(String(30))
+    aberto_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    canal: Mapped[str] = mapped_column(String(10))
+    relato: Mapped[str | None] = mapped_column(String(300))
+    retrato: Mapped[dict] = mapped_column(JSONB)              # a conexão no momento da abertura
+    sugestao: Mapped[str] = mapped_column(String(16))
+    encaminhamento: Mapped[str] = mapped_column(String(16))
+    justificativa: Mapped[str | None] = mapped_column(String(300))   # obrigatória se o NOC mudou a sugestão
+    incident_id: Mapped[int | None] = mapped_column(ForeignKey("incidents.id"), index=True)
+    estado: Mapped[str] = mapped_column(String(12))
+    data_visita: Mapped[date | None] = mapped_column(Date)
+    turno: Mapped[str | None] = mapped_column(String(5))
+    tecnico: Mapped[str | None] = mapped_column(String(30))
+    diagnostico: Mapped[str | None] = mapped_column(String(16))      # o que o técnico encontrou
+    solucao: Mapped[str | None] = mapped_column(String(300))
+    cor_ao_fechar: Mapped[str | None] = mapped_column(String(10))
+    fechado_por: Mapped[str | None] = mapped_column(String(30))
+    fechado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        ForeignKeyConstraint(["cliente_id", "provedor_id"], ["clientes.id", "clientes.provedor_id"],
+                             name="fk_atendimentos_cliente_mesmo_provedor", ondelete="CASCADE"),
+        CheckConstraint("canal IN ('telefone','whatsapp','balcao','outro')", name="ck_atendimentos_canal"),
+        CheckConstraint("encaminhamento IN ('vincular','remoto','orientar','visita','verificar_olt')",
+                        name="ck_atendimentos_encaminhamento"),
+        CheckConstraint("estado IN ('remoto','orientacao','visita','vinculado','escalado','resolvido','cancelado')",
+                        name="ck_atendimentos_estado"),
+        CheckConstraint("turno IS NULL OR turno IN ('manha','tarde')", name="ck_atendimentos_turno"),
+    )
+
+
+class AtendimentoEvento(Base):
+    __tablename__ = "atendimento_eventos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    atendimento_id: Mapped[int] = mapped_column(ForeignKey("atendimentos.id", ondelete="CASCADE"), index=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    autor: Mapped[str] = mapped_column(String(30))
+    descricao: Mapped[str] = mapped_column(Text)

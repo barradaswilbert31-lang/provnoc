@@ -275,6 +275,9 @@ def main() -> None:
     br.add_argument("--destino", required=True, help="endereço do banco vazio (postgresql+pg8000://...)")
     sub.add_parser("avisos", help="confere coletores sem sinal e envia agora os avisos pendentes")
     sub.add_parser("avisos-teste", help="manda uma mensagem de teste pelos canais do provedor da plataforma")
+    fd = sub.add_parser("ftth-demo", help="cria o provedor de demonstração FTTH (2 OLTs, 8 PONs, 240 clientes)")
+    fd.add_argument("--recriar", action="store_true", help="apaga o provedor de demonstração e cria de novo")
+    fd.add_argument("--apagar", action="store_true", help="só apaga o provedor de demonstração")
     args = ap.parse_args()
 
     if args.cmd.startswith("provedor"):
@@ -297,6 +300,23 @@ def main() -> None:
             print(f"  coletor: {linha}")
         r = notificacoes.despachar(engine, limite=500)
         print(f"Enviados: {r['enviadas']} · com falha: {r['falhas']} · sem canal: {r['sem_canal']}")
+        return
+
+    if args.cmd == "ftth-demo":
+        from . import demo_ftth
+        if args.apagar or args.recriar:
+            print("Provedor de demonstração apagado." if demo_ftth.apagar(engine) else "Não havia provedor de demonstração.")
+            if args.apagar:
+                return
+        try:
+            r = demo_ftth.criar(engine)
+        except ValueError as e:
+            raise SystemExit(str(e))
+        print(f"Provedor '{demo_ftth.NOME}' ({demo_ftth.SLUG}) criado com {r['clientes']} clientes.")
+        print("Usuários (anote as senhas: elas não são mostradas de novo):")
+        for u, s in r["senhas"].items():
+            print(f"  {u:<14} {s}")
+        print("Ele não tem destino de avisos: nada é enviado ao Telegram ou ao e-mail.")
         return
 
     if args.cmd == "criar-usuario":

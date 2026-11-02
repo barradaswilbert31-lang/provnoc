@@ -96,7 +96,7 @@ def test_equipamento_criado_com_alerta_bloqueia(banco):
     r = importar(engine, NOVO)
     with engine.begin() as conn:
         conn.execute(text("INSERT INTO alerts (device_id) SELECT id FROM devices WHERE provedor_id = (SELECT id FROM provedores WHERE plataforma) AND name = 'IMP-CTO-1'"))
-    with pytest.raises(DesfazerRecusado, match="alertas ou chamados: IMP-CTO-1"):
+    with pytest.raises(DesfazerRecusado, match="alertas, chamados ou ONUs de clientes: IMP-CTO-1"):
         desfazer(engine, r["importacao"])
 
 

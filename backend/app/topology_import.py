@@ -18,8 +18,8 @@ from sqlalchemy.engine import Engine
 
 from .provedores import principal
 
-TIPOS = {"router", "pop", "olt", "cto", "switch", "radio"}
-ALIASES = {"roteador": "router", "rádio": "radio"}
+TIPOS = {"router", "pop", "olt", "pon", "cto", "switch", "radio"}
+ALIASES = {"roteador": "router", "rádio": "radio", "porta pon": "pon", "porta_pon": "pon"}
 OBRIGATORIAS = ("nome", "tipo", "pai")
 OPCIONAIS = ("ip", "clientes", "pai_reserva")
 MAX_LINHAS = 500
@@ -164,8 +164,8 @@ def analisar(texto: str, existentes: dict) -> tuple[dict, list[dict]]:
                 erros.append("O pai reserva precisa ser diferente do pai.")
             elif reserva is not None and pai is None:
                 erros.append("Um equipamento sem pai (raiz) não tem pai reserva.")
-        if tipo == "cto" and ip not in (VAZIO, None):
-            avisos.append("CTOs são passivas e normalmente não têm IP.")
+        if tipo in ("cto", "pon") and ip not in (VAZIO, None):
+            avisos.append("CTOs e portas PON são passivas e normalmente não têm IP.")
         if not erros:
             itens[nome] = {"name": nome, "type": tipo, "parent": pai, "ip": ip,
                            "clients": clientes, "backup": reserva, "linha": ln["linha"]}
@@ -408,11 +408,12 @@ def desfazer(engine: Engine, importacao: int, usuario: str | None = None, proved
             presos = conn.execute(text(
                 "SELECT d.name FROM devices d WHERE d.provedor_id = :p AND d.name IN :n AND ("
                 "EXISTS (SELECT 1 FROM alerts a WHERE a.device_id = d.id) OR "
-                "EXISTS (SELECT 1 FROM incidents i WHERE i.root_device_id = d.id)) ORDER BY d.name"
+                "EXISTS (SELECT 1 FROM incidents i WHERE i.root_device_id = d.id) OR "
+                "EXISTS (SELECT 1 FROM onus o WHERE o.device_id = d.id)) ORDER BY d.name"
             ).bindparams(lista_n), {"n": criados, "p": prov}).scalars().all()
             if presos:
-                raise DesfazerRecusado("Equipamentos criados por esta importação já têm alertas ou "
-                                       "chamados: " + _lista(presos) + ". Desfazer apagaria esse histórico.")
+                raise DesfazerRecusado("Equipamentos criados por esta importação já têm alertas, "
+                                       "chamados ou ONUs de clientes: " + _lista(presos) + ". Desfazer apagaria esse histórico.")
             # quem está pendurado num equipamento criado e não volta para outro pai ficaria órfão
             pendurados = conn.execute(text(
                 "SELECT DISTINCT c.name FROM devices c JOIN devices p ON p.id = c.parent_id OR p.id = c.backup_parent_id "
