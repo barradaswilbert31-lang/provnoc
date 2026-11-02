@@ -106,4 +106,10 @@ Uma pergunta respondida com "não" também é resultado: mostra o que corrigir a
 
 ## 11. Antes de chamar o provedor
 
-O "piloto de laboratório" roda o mesmo roteiro com os RouterOS de verdade e a rede simulada. Ele serve para ensaiar a instalação e o relatório final antes de usar o tempo de um provedor real.
+O "piloto de laboratório" ensaia o relatório final antes de usar o tempo de um provedor real.
+
+- **O que ele faz:** roda 24 horas de operação simulada numa rede FTTH, com ocorrências sorteadas, e responde às perguntas P1 a P6.
+- **Onde está o resultado:** [relatório do piloto de laboratório](relatorio-piloto-laboratorio.md) ([PDF](relatorio-piloto-laboratorio.pdf)).
+- **Como repetir:** `python -m app.cli piloto-lab`.
+- **Equipamento real:** a leitura de equipamento real foi validada à parte, com os RouterOS do `lab/routeros`.
+- **No piloto real:** o NOC avalia cada chamado na própria página do chamado, e a tela "Relatório do piloto" mostra P1 a P6. O mesmo relatório sai pelo comando `python -m app.cli piloto-relatorio --provedor <identificador>`.

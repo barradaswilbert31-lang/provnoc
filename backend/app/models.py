@@ -117,6 +117,12 @@ class Incident(Base):
     tipo: Mapped[str] = mapped_column(String(12), default="queda", server_default="queda")
     # o que as ONUs contam da queda de uma CTO/porta PON (ex.: dying gasp em massa: falta de energia)
     causa_provavel: Mapped[str | None] = mapped_column(String(200))
+    # avaliação do NOC no piloto: a causa raiz estava certa? era falha mesmo? quantos clientes de verdade?
+    avaliacao: Mapped[str | None] = mapped_column(String(12))
+    avaliacao_clientes: Mapped[int | None] = mapped_column(Integer)
+    avaliacao_nota: Mapped[str | None] = mapped_column(String(300))
+    avaliado_por: Mapped[str | None] = mapped_column(String(30))
+    avaliado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     __table_args__ = (
         CheckConstraint(
@@ -124,6 +130,9 @@ class Incident(Base):
             name="ck_incidents_status"),
         CheckConstraint("priority IN ('Crítica','Alta','Baixa')", name="ck_incidents_priority"),
         CheckConstraint("tipo IN ('queda','interface')", name="ck_incidents_tipo"),
+        CheckConstraint("avaliacao IS NULL OR avaliacao IN ('correta','incorreta','falso_alarme')",
+                        name="ck_incidents_avaliacao"),
+        CheckConstraint("avaliacao_clientes IS NULL OR avaliacao_clientes >= 0", name="ck_incidents_avaliacao_clientes"),
         ForeignKeyConstraint(["root_device_id", "provedor_id"], ["devices.id", "devices.provedor_id"],
                              name="fk_incidents_raiz_mesmo_provedor"),
         # no máximo um incidente ativo por causa raiz (deduplicação garantida pelo banco)

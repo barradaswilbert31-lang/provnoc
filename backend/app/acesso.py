@@ -192,15 +192,47 @@ def contagem_por_ponto(conn, provedor: int, rede) -> dict[str, dict]:
     return saida
 
 
-def fora_pelas_onus(c: dict) -> bool:
-    lidas = c["online"] + c["offline"]
-    return lidas >= MIN_ONUS_PONTO and c["offline"] >= FRACAO_QUEDA * lidas
-
-
 def inferir_pontos(conn, provedor: int, rede) -> set[str]:
-    """CTOs e portas PON que caíram segundo as ONUs: metade ou mais das ONUs lidas fora do ar."""
-    return {p for p, c in contagem_por_ponto(conn, provedor, rede).items()
-            if rede[p].type in ("cto", "pon") and fora_pelas_onus(c)}
+    """CTOs e portas PON que caíram segundo as ONUs, de baixo para cima.
+
+    Um ponto só com ONUs (a CTO) cai com metade ou mais das ONUs lidas fora do ar. Um ponto com
+    pontos abaixo (a porta PON) conta cada CTO como uma unidade e cada ONU ligada direto nele
+    como outra, e cai com mais da metade das unidades fora: assim, uma CTO cortada numa porta de
+    duas CTOs aponta a CTO, e não a porta inteira.
+    """
+    from sqlalchemy import text
+    diretas: dict[str, dict] = {}
+    for r in conn.execute(text(
+            "SELECT d.name AS ponto, o.status FROM onus o JOIN devices d ON d.id = o.device_id "
+            "LEFT JOIN clientes c ON c.id = o.cliente_id "
+            "WHERE o.provedor_id = :p AND coalesce(c.situacao, 'ativo') = 'ativo'"), {"p": provedor}):
+        c = diretas.setdefault(r.ponto, {"online": 0, "offline": 0})
+        if r.status in c:
+            c[r.status] += 1
+    filhos: dict[str, list[str]] = {}
+    for n in rede.values():
+        if n.parent and n.type in ("cto", "pon"):
+            filhos.setdefault(n.parent, []).append(n.name)
+    caiu: dict[str, bool | None] = {}
+
+    def avaliar(p: str) -> bool | None:
+        """True: caiu; False: no ar; None: sem ONU lida abaixo (não conta como unidade)."""
+        if p in caiu:
+            return caiu[p]
+        caiu[p] = None                                   # evita laço numa topologia com ciclo
+        d = diretas.get(p, {"online": 0, "offline": 0})
+        sub = [v for v in (avaliar(f) for f in filhos.get(p, [])) if v is not None]
+        if not sub:
+            lidas = d["online"] + d["offline"]
+            v = None if lidas == 0 else (lidas >= MIN_ONUS_PONTO and d["offline"] >= FRACAO_QUEDA * lidas)
+        else:
+            unidades = len(sub) + d["online"] + d["offline"]
+            fora = sum(sub) + d["offline"]
+            v = unidades >= MIN_ONUS_PONTO and fora > unidades / 2
+        caiu[p] = v
+        return v
+
+    return {p for p in rede if rede[p].type in ("cto", "pon") and avaliar(p)}
 
 
 def causa_provavel(c: dict | None) -> str | None:

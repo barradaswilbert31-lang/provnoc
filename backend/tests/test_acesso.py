@@ -202,6 +202,15 @@ def test_cto_com_metade_das_onus_fora_abre_chamado_por_los(ftth):
     assert "2 de 4 ONUs" in inc[0].causa_provavel and "fibra" in inc[0].causa_provavel
 
 
+def test_cto_inteira_cortada_aponta_a_cto_e_nao_a_porta(ftth):
+    """A porta PON1 tem duas CTOs: a CTO1a toda fora é metade das ONUs da porta, mas a causa raiz
+    é a CTO (achado do piloto de laboratório)."""
+    ciclos(ftth)
+    sim(ftth, CTO1A, "los")
+    ciclos(ftth, 3)
+    assert [i.raiz for i in ativos(ftth)] == ["T-CTO1a"]
+
+
 def test_falta_de_energia_numa_porta_pon(ftth):
     ciclos(ftth)
     sim(ftth, PON1, "dying_gasp")
