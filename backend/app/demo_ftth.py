@@ -36,19 +36,22 @@ def rede() -> list[tuple[str, str, str | None]]:
     return nos
 
 
-def criar(engine: Engine, onus_por_cto: int = 15) -> dict:
+def criar(engine: Engine, onus_por_cto: int = 15, slug: str | None = None, nome: str | None = None,
+          usuarios: list | None = None) -> dict:
     """Cria o provedor de demonstração. Devolve as senhas geradas (mostradas uma vez só)."""
-    if provedores.por_slug(engine, SLUG) is not None:
-        raise ValueError(f"O provedor {SLUG} já existe. Para recriar: python -m app.cli ftth-demo --recriar")
-    pid = provedores.criar(engine, SLUG, NOME)
+    slug, nome = slug or SLUG, nome or NOME
+    usuarios = USUARIOS if usuarios is None else usuarios
+    if provedores.por_slug(engine, slug) is not None:
+        raise ValueError(f"O provedor {slug} já existe. Para recriar: python -m app.cli ftth-demo --recriar")
+    pid = provedores.criar(engine, slug, nome)
     rng = random.Random(2026)
     senhas = {}
     with engine.begin() as conn:
-        for u, nome, perfil in USUARIOS:
+        for u, nome_u, perfil in usuarios:
             senha = secrets.token_urlsafe(12)
             conn.execute(text("INSERT INTO users (provedor_id, username, name, password_hash, role) "
                               "VALUES (:p, :u, :n, :h, :r)"),
-                         {"p": pid, "u": u, "n": nome, "h": hash_password(senha), "r": perfil})
+                         {"p": pid, "u": u, "n": nome_u, "h": hash_password(senha), "r": perfil})
             senhas[u] = senha
         ids = {}
         for nome, tipo, pai in rede():
@@ -73,7 +76,7 @@ def criar(engine: Engine, onus_por_cto: int = 15) -> dict:
                     "VALUES (:p, :s, :c, :d, :m)"),
                     {"p": pid, "s": f"DEMO{n:08X}", "c": cid, "d": ids[nome],
                      "m": rng.choice(["HG8145V5", "F670L", "AN5506-04"])})
-        audit("provedor_criado", "cli", SLUG, f"demonstração FTTH: {n} clientes", conn=conn, provedor=pid)
+        audit("provedor_criado", "cli", slug, f"rede FTTH simulada: {n} clientes", conn=conn, provedor=pid)
     from .clientes import recontar
     from .cycle import run_cycle
     recontar(engine, pid, "demonstracao")

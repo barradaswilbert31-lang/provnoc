@@ -73,6 +73,8 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="ProvNOC", version="0.3.0", lifespan=lifespan)
 from .api_acesso import router as rotas_do_acesso  # noqa: E402
 app.include_router(rotas_do_acesso)
+from .api_piloto import router as rotas_do_piloto  # noqa: E402
+app.include_router(rotas_do_piloto)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173"],  # interface React em desenvolvimento
@@ -598,7 +600,8 @@ def _detalhe(incident_id: int, provedor: int) -> dict:
     with engine.connect() as conn:
         inc = conn.execute(text(
             "SELECT i.id, i.status, i.priority, i.clients, i.assigned_to, i.opened_at, "
-            "i.resolved_at, i.merged_into_id, i.reaberturas, i.tipo, i.causa_provavel, d.name AS root "
+            "i.resolved_at, i.merged_into_id, i.reaberturas, i.tipo, i.causa_provavel, i.avaliacao, i.avaliacao_clientes, "
+            "i.avaliacao_nota, i.avaliado_por, i.avaliado_em, d.name AS root "
             "FROM incidents i JOIN devices d ON d.id = i.root_device_id WHERE i.id = :i AND i.provedor_id = :p"),
             {"i": incident_id, "p": provedor}).one_or_none()
     if inc is None:
@@ -611,6 +614,8 @@ def _detalhe(incident_id: int, provedor: int) -> dict:
         "priority": inc.priority, "clients": inc.clients, "assigned_to": inc.assigned_to,
         "opened_at": inc.opened_at, "resolved_at": inc.resolved_at, "reaberturas": inc.reaberturas,
         "oscilando": inc.reaberturas >= OSCILANDO_APOS, "tipo": inc.tipo, "causa_provavel": inc.causa_provavel,
+        "avaliacao": {"valor": inc.avaliacao, "clientes": inc.avaliacao_clientes, "nota": inc.avaliacao_nota,
+                      "por": inc.avaliado_por, "em": inc.avaliado_em} if inc.avaliacao else None,
         "merged_into": codigo(inc.merged_into_id) if inc.merged_into_id else None,
         "root": {"name": raiz.name, "type": raiz.type, "parent": raiz.parent, "orfao": raiz.name in orfaos(rede),
                  "parent_status": rede[raiz.parent].status if raiz.parent else None},

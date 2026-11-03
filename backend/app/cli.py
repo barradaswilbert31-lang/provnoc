@@ -278,6 +278,14 @@ def main() -> None:
     fd = sub.add_parser("ftth-demo", help="cria o provedor de demonstração FTTH (2 OLTs, 8 PONs, 240 clientes)")
     fd.add_argument("--recriar", action="store_true", help="apaga o provedor de demonstração e cria de novo")
     fd.add_argument("--apagar", action="store_true", help="só apaga o provedor de demonstração")
+    pl = sub.add_parser("piloto-lab", help="piloto de laboratório: rede FTTH simulada, ocorrências sorteadas e relatório P1-P6")
+    pl.add_argument("--ciclos", type=int, default=600, help="ciclos de coleta (20 a 5000; padrão 600 = 10 h simuladas)")
+    pl.add_argument("--semente", type=int, default=7, help="semente do sorteio (a mesma semente repete o piloto)")
+    pl.add_argument("--saida", help="grava o relatório em Markdown neste arquivo")
+    pr_ = sub.add_parser("piloto-relatorio", help="relatório do piloto (P1 a P6) de um provedor")
+    pr_.add_argument("--provedor", help="identificador do provedor (padrão: o da plataforma)")
+    pr_.add_argument("--dias", type=int, help="últimos N dias (padrão: tudo)")
+    pr_.add_argument("--saida", help="grava o relatório em Markdown neste arquivo")
     args = ap.parse_args()
 
     if args.cmd.startswith("provedor"):
@@ -300,6 +308,29 @@ def main() -> None:
             print(f"  coletor: {linha}")
         r = notificacoes.despachar(engine, limite=500)
         print(f"Enviados: {r['enviadas']} · com falha: {r['falhas']} · sem canal: {r['sem_canal']}")
+        return
+
+    if args.cmd in ("piloto-lab", "piloto-relatorio"):
+        from pathlib import Path
+        from . import piloto, piloto_lab
+        if args.cmd == "piloto-lab":
+            if not 20 <= args.ciclos <= 5000:
+                raise SystemExit("--ciclos precisa estar entre 20 e 5000")
+            rel = piloto_lab.rodar(engine, args.ciclos, args.semente,
+                                   progresso=lambda c, t: print(f"  ciclo {c} de {t}...", flush=True))
+            texto = piloto_lab.markdown(rel)
+            print("Usuários do provedor 'piloto-lab' (para ver os chamados na tela; senhas mostradas uma vez):")
+            for u, s_ in rel["laboratorio"]["senhas"].items():
+                print(f"  {u:<14} {s_}")
+        else:
+            p = _provedor(args.provedor)
+            texto = piloto.markdown(piloto.relatorio(engine, p.id, *piloto.periodo(args.dias)),
+                                    f"Relatório do piloto do ProvNOC: {p.nome}")
+        if args.saida:
+            Path(args.saida).write_text(texto, encoding="utf-8")
+            print(f"Relatório gravado em {args.saida}")
+        else:
+            print(texto)
         return
 
     if args.cmd == "ftth-demo":

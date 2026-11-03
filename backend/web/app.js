@@ -209,7 +209,7 @@ function shell(titulo, subtitulo, acoes, conteudo, ativo) {
   const admin = [];
   if (["noc", "gestor"].includes(state.user.role)) {
     admin.push(["importar", "Importar topologia", "importar"], ["coletores", "Coleta e coletores", "pulso"],
-               ["notificacoes", "Notificações", "sino"]);
+               ["notificacoes", "Notificações", "sino"], ["piloto", "Relatório do piloto", "check"]);
     if (daPlataforma()) admin.push(["backup", "Backup", "banco"]);
   }
   if (state.user.role === "gestor") admin.push(["usuarios", "Usuários e perfis", "pessoas"]);
@@ -616,6 +616,7 @@ async function telaIncidente(id) {
           h("div", { class: "chips" }, d.suppressed.length ? d.suppressed.map(s => chip(s, "warn"))
             : h("p", { class: "muted" }, "Nenhum dependente suprimido."))),
         painelAcoes(d),
+        cardAvaliacao(d),
         vinculados,
         h("div", { class: "card" }, h("h3", {}, "Linha do tempo"),
           h("ol", { class: "linha" }, d.timeline.map(e => h("li", {},
@@ -2250,6 +2251,99 @@ async function cardAtendimentosDoIncidente(d) {
     h("div", { class: "tabela-caixa" }, tabelaAtendimentos(lista)));
 }
 
+// ---------- piloto: avaliação do chamado e relatório P1 a P6 ----------
+const AVALIACAO = { correta: ["Causa raiz correta", "ok"], incorreta: ["Causa raiz errada", "bad"],
+                    falso_alarme: ["Não era falha", "warn"] };
+const SITUACAO_META = { atingida: ["Atingida", "ok"], nao_atingida: ["Não atingida", "bad"],
+                        sem_dados: ["Sem dados", "mute"], informativo: ["Informativo", "info"] };
+
+function cardAvaliacao(d) {
+  if (!["noc", "gestor"].includes(state.user.role) || d.status === "merged") return null;
+  const atual = d.avaliacao;
+  const s = state.av && state.av.id === d.id ? state.av
+    : (state.av = { id: d.id, valor: atual ? atual.valor : "correta", clientes: atual && atual.clientes != null ? String(atual.clientes) : "",
+                    nota: atual && atual.nota ? atual.nota : "" });
+  return h("div", { class: "card" },
+    h("div", { class: "card-cab" }, h("h3", {}, icone("check"), "Avaliação do NOC (piloto)"),
+      atual ? chip(...AVALIACAO[atual.valor]) : chip("Ainda não avaliado", "mute")),
+    h("p", { class: "muted" }, "Responde às perguntas P2, P4 e P5 do plano do piloto: a causa raiz estava certa? Era falha mesmo? Quantos clientes ficaram sem serviço de verdade?"),
+    atual ? h("p", { class: "muted" }, "Avaliado por " + atual.por + " em " + quando(atual.em)
+      + (atual.clientes != null ? " · clientes confirmados: " + atual.clientes : "") + (atual.nota ? " · " + atual.nota : "")) : null,
+    h("form", { class: "form", onsubmit: ev => {
+        ev.preventDefault();
+        enviar(ev.target, async () => {
+          await api("/incidents/" + d.id + "/avaliacao", { method: "POST", json: { avaliacao: s.valor,
+            clientes: s.clientes === "" ? null : Number(s.clientes), nota: s.nota || null } });
+          state.av = null;
+          toast("Avaliação registrada.", "ok");
+          desenhar();
+        });
+      } },
+      campo("Avaliação", "av-valor", h("select", { id: "av-valor", onchange: ev => { s.valor = ev.target.value; desenhar(true); } },
+        Object.entries(AVALIACAO).map(([k, [t]]) => h("option", { value: k, selected: k === s.valor }, t)))),
+      campo("Clientes confirmados", "av-clientes", h("input", { id: "av-clientes", type: "number", min: "0", value: s.clientes,
+        placeholder: "chamado diz " + d.clients, oninput: ev => { s.clientes = ev.target.value; } }), "Pelo NOC ou pelo ERP (opcional)"),
+      h("label", { for: "av-nota", class: "largo" }, s.valor === "incorreta" ? "Qual era a causa raiz de verdade (obrigatório)" : "Observação",
+        h("input", { id: "av-nota", maxlength: "300", value: s.nota, required: s.valor === "incorreta" ? "" : false,
+          oninput: ev => { s.nota = ev.target.value; } })),
+      h("div", { class: "form-fim" }, h("button", { class: "btn primary", type: "submit" }, icone("check"),
+        atual ? "Atualizar avaliação" : "Registrar avaliação"))));
+}
+
+async function telaPiloto() {
+  state.pdias ||= "";
+  const q = state.pdias ? "?dias=" + state.pdias : "";
+  const rel = await api("/piloto/relatorio" + q);
+  const seletor = h("select", { "aria-label": "Período", onchange: ev => { state.pdias = ev.target.value; desenhar(); } },
+    [["", "Todo o período"], ["7", "Últimos 7 dias"], ["14", "Últimos 14 dias"], ["30", "Últimos 30 dias"]]
+      .map(([v, t]) => h("option", { value: v, selected: v === state.pdias }, t)));
+  const baixar = botao("Baixar (Markdown)", async () => {
+    try {
+      const r = await fetch("/piloto/relatorio.md" + q, { headers: { "X-ProvNOC": "1" }, credentials: "same-origin" });
+      if (!r.ok) throw new Error("Erro " + r.status);
+      const url = URL.createObjectURL(new Blob([await r.text()], { type: "text/markdown" }));
+      const a = h("a", { href: url, download: "relatorio-piloto.md" });
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    } catch (e) { toast(e.message); }
+  }, "ghost", "arquivo");
+  const r = rel.resumo;
+  const tabela = h("table", { class: "tabela cartoes" },
+    h("thead", {}, h("tr", {}, ["#", "Pergunta", "Resultado", "Meta", "Situação"].map(t => h("th", {}, t)))),
+    h("tbody", {}, rel.perguntas.map(p => h("tr", {},
+      celula("#", h("strong", {}, p.codigo)), celula("Pergunta", h("span", { title: p.detalhe }, p.pergunta)),
+      celula("Resultado", p.resultado), celula("Meta", p.meta),
+      celula("Situação", chip(...SITUACAO_META[p.situacao]))))));
+  const pendentes = rel.chamados.filter(c => !c.avaliacao);
+  const chamados = rel.chamados.length ? h("table", { class: "tabela cartoes" },
+    h("thead", {}, h("tr", {}, ["Chamado", "Causa raiz", "Alertas brutos", "Ciclos", "Clientes", "Confirmados", "Avaliação"]
+      .map(t => h("th", { class: ["Alertas brutos", "Ciclos", "Clientes", "Confirmados"].includes(t) ? "num" : false }, t)))),
+    h("tbody", {}, rel.chamados.slice().reverse().slice(0, 100).map(c => h("tr", { class: "clicavel", onclick: () => { location.hash = "#/incidente/" + c.id; } },
+      celula("Chamado", h("a", { href: "#/incidente/" + c.id }, c.code)),
+      celula("Causa raiz", c.raiz + " (" + (TIPOS[c.tipo_raiz] || c.tipo_raiz) + ")"),
+      Object.assign(celula("Alertas brutos", String(c.alertas_brutos)), { className: "num" }),
+      Object.assign(celula("Ciclos", c.ciclos == null ? "—" : String(c.ciclos)), { className: "num" }),
+      Object.assign(celula("Clientes", String(c.clientes)), { className: "num" }),
+      Object.assign(celula("Confirmados", c.clientes_confirmados == null ? "—" : String(c.clientes_confirmados)), { className: "num" }),
+      celula("Avaliação", c.avaliacao ? chip(...AVALIACAO[c.avaliacao]) : chip("Pendente", "mute")))))) : null;
+  return shell("Relatório do piloto", "As perguntas P1 a P6 do plano do piloto, medidas nos chamados deste provedor",
+    [seletor, baixar], [
+      h("div", { class: "grid kpis" },
+        h("div", { class: "card kpi " + (r.metas_medidas && r.metas_atingidas === r.metas_medidas ? "ok" : r.metas_medidas ? "warn" : "") },
+          h("span", {}, "Metas atingidas"), h("span", { class: "kpi-ic" }, icone("check")),
+          h("strong", {}, r.metas_atingidas + " de " + r.metas_medidas), h("small", {}, "P6 é informativa")),
+        h("div", { class: "card kpi" }, h("span", {}, "Chamados no período"), h("span", { class: "kpi-ic" }, icone("alerta")),
+          h("strong", {}, String(r.chamados)), h("small", {}, r.quedas_com_dependentes + " quedas com dependentes")),
+        h("div", { class: "card kpi " + (pendentes.length ? "warn" : "ok") }, h("span", {}, "Sem avaliação do NOC"),
+          h("span", { class: "kpi-ic" }, icone("relogio")), h("strong", {}, String(pendentes.length)),
+          h("small", {}, pendentes.length ? "Avalie na página de cada chamado" : "Todos avaliados"))),
+      h("div", { class: "card" }, h("div", { class: "card-cab" }, h("h3", {}, icone("camadas"), "Respostas")),
+        h("div", { class: "tabela-caixa" }, tabela)),
+      h("div", { class: "card" }, h("div", { class: "card-cab" }, h("h3", {}, icone("alerta"), "Chamados")),
+        chamados ? h("div", { class: "tabela-caixa" }, chamados) : vazio("ok", "Nenhum chamado no período", "Os números aparecem quando houver chamados.")),
+    ], "piloto");
+}
+
 // ---------- roteamento ----------
 function telaPorRota(nome, arg) {
   switch (nome) {
@@ -2261,6 +2355,7 @@ function telaPorRota(nome, arg) {
     case "importar": return ["noc", "gestor"].includes(state.user.role) ? telaImportar() : telaDashboard();
     case "equipamento": return telaEquipamento(arg);
     case "clientes": return telaClientes();
+    case "piloto": return ["noc", "gestor"].includes(state.user.role) ? telaPiloto() : telaDashboard();
     case "cliente": return telaCliente(arg);
     case "atendimentos": return telaAtendimentos();
     case "atendimento": return telaAtendimento(arg);
@@ -2299,6 +2394,7 @@ async function desenhar(silencioso = false) {
       if (nome !== "clientes") state.ciTexto = null;                                        // nem a lista de clientes
       if (nome !== "cliente") { state.fa = null; state.editarCliente = null; }
       if (nome !== "atendimento") state.aa = null;
+      if (nome !== "incidente") state.av = null;
       const tela = await telaPorRota(nome, arg);
       if (minha === sequencia) {
         raiz.replaceChildren(tela);
