@@ -72,6 +72,13 @@ def sugerir(c: dict, coletiva: dict | None) -> dict:
                            "conector, ou o drop. Agende a equipe de campo.")
     if c["cor"] == "amarelo":
         return s("visita", f"{c['porque']} com sinal bom: provável fonte, ONU ou energia instável. Agende visita.")
+    cpe = (c.get("roteador") or {}).get("cpe")
+    if cpe and cpe["wifi"] and not any(w["ativo"] for w in cpe["wifi"]):
+        return s("remoto", "Conexão óptica saudável, mas o Wi-Fi do roteador está desligado (TR-069): oriente o "
+                           "cliente a religar ou religue pela gerência. Visita só se não resolver.")
+    if cpe and cpe["sem_contato"]:
+        return s("remoto", "Conexão óptica saudável, mas o roteador não fala com a gerência TR-069 há mais de um dia: "
+                           "confira se ele está ligado e conectado à ONU antes de uma visita.")
     return s("remoto", "Conexão óptica saudável: o problema tende a estar no roteador ou no Wi-Fi. Tente resolver "
                        "à distância (reiniciar o roteador, conferir o Wi-Fi) antes de uma visita.")
 

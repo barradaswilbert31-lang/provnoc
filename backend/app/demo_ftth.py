@@ -115,6 +115,8 @@ def criar(engine: Engine, onus_por_cto: int = 15, slug: str | None = None, nome:
         audit("provedor_criado", "cli", slug, f"rede FTTH simulada: {n} clientes", conn=conn, provedor=pid)
     from .clientes import recontar
     from .cycle import run_cycle
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE provedores SET acs = 'simulado' WHERE id = :p"), {"p": pid})
     recontar(engine, pid, "demonstracao")
     posicionar(engine, slug)
     run_cycle(engine, provedor=pid)          # primeira leitura das ONUs pelo simulador
@@ -129,6 +131,7 @@ def apagar(engine: Engine, slug: str = SLUG) -> bool:
     with engine.begin() as conn:
         q = {"p": p.id}
         conn.execute(text("DELETE FROM atendimentos WHERE provedor_id = :p"), q)
+        conn.execute(text("DELETE FROM acs_tarefas WHERE provedor_id = :p"), q)
         conn.execute(text("DELETE FROM onus WHERE provedor_id = :p"), q)
         conn.execute(text("DELETE FROM clientes WHERE provedor_id = :p"), q)
         conn.execute(text("DELETE FROM incident_events WHERE incident_id IN (SELECT id FROM incidents WHERE provedor_id = :p)"), q)

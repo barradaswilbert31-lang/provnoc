@@ -10,6 +10,7 @@ da plataforma; a configuração vem de variáveis de ambiente (ou de um arquivo 
     SNMP_VERSION=3, SNMP_USER, SNMP_AUTH_PROTOCOL, SNMP_AUTH_PASSWORD   SNMPv3 (authNoPriv)
     SNMP_PRIV_PASSWORD (e SNMP_PRIV_PROTOCOL=AES)  SNMPv3 cifrado (authPriv); exige cryptography
     PROVNOC_LLDP_HORAS       de quanto em quanto tempo ler os vizinhos LLDP (padrão 6; 0 desliga)
+    ACS_URL, ACS_USUARIO, ACS_SENHA   opcionais: NBI do GenieACS do provedor (http://servidor:7557)
 
 Uso: python -m app.agente [--env agente.env] [-n 3]
 """
@@ -138,9 +139,39 @@ def enviar_lldp(cliente, alvos: list[dict], leitor: Callable[[str], list], saida
     return resp
 
 
+def ler_acs(cfg: dict, acs_cliente) -> tuple[dict | None, list[dict]]:
+    """Lê os roteadores no GenieACS e executa os reinícios pedidos pela plataforma."""
+    if "acs" not in cfg and not cfg.get("tarefas_acs"):
+        return None, []
+    from .acs import AcsFalhou, CpeEsperado
+    if acs_cliente is None:
+        erro = "este coletor não tem o endereço do ACS (ACS_URL)"
+        return ({"ok": False, "erro": erro} if "acs" in cfg else None,
+                [{"id": t["id"], "ok": False, "resultado": erro} for t in cfg.get("tarefas_acs", [])])
+    lido = None
+    if "acs" in cfg:
+        try:
+            leituras = acs_cliente.ler([CpeEsperado(s) for s in cfg["acs"].get("series", [])])
+            lido = {"ok": True, "leituras": [
+                {"serie": x.serie, "acs_id": x.acs_id, "fabricante": x.fabricante, "modelo": x.modelo,
+                 "firmware": x.firmware, "ultimo_contato": x.ultimo_contato.isoformat() if x.ultimo_contato else None,
+                 "uptime_s": x.uptime_s, "wifi": x.wifi[:8], "aparelhos": x.aparelhos}
+                for x in leituras if x.serie in set(cfg["acs"].get("series", []))]}
+        except AcsFalhou as e:
+            lido = {"ok": False, "erro": str(e)[:300]}
+    feitas = []
+    for t in cfg.get("tarefas_acs", []):
+        try:
+            ok, msg = acs_cliente.reiniciar(t["acs_id"])
+        except AcsFalhou as e:
+            ok, msg = False, str(e)
+        feitas.append({"id": t["id"], "ok": ok, "resultado": msg[:300]})
+    return lido, feitas
+
+
 def rodar(cliente, pinger: Pinger = ping, getter: Callable | None = None, n: int | None = None,
           parar: threading.Event | None = None, saida=print, leitor_lldp: Callable | None = None,
-          lldp_horas: float = 6.0, fabrica_olt: Callable | None = None) -> int:
+          lldp_horas: float = 6.0, fabrica_olt: Callable | None = None, acs_cliente=None) -> int:
     """Laço do agente. Devolve 0 ao terminar os n ciclos, 2 se o token foi recusado.
     Com leitor_lldp, também lê os vizinhos LLDP no primeiro ciclo e a cada lldp_horas."""
     parar = parar or threading.Event()
@@ -155,7 +186,9 @@ def rodar(cliente, pinger: Pinger = ping, getter: Callable | None = None, n: int
             alvos = [a for a in cfg.get("alvos", []) if a.get("ip")]
             resultados = sondar(alvos, pinger, getter)
             onus = ler_onus(cfg.get("olts", []), fabrica_olt)
-            resp = cliente.post("/collectors/ingest", montar_lote(alvos, resultados, onus))
+            lote = montar_lote(alvos, resultados, onus)
+            lote["acs"], lote["tarefas_acs"] = ler_acs(cfg, acs_cliente)
+            resp = cliente.post("/collectors/ingest", lote)
             responderam = sum(1 for icmp, am in resultados if icmp or am)
             saida(f"lote enviado: {responderam}/{len(alvos)} responderam"
                   + (f"; ONUs de {sum(1 for o in onus if o['ok'])}/{len(onus)} OLT(s) lidas" if onus else ""))
@@ -220,6 +253,15 @@ def main(argv: list[str] | None = None) -> int:
     leitor = (lambda ip: ler_vizinhos(ip, credencial, porta, timeout)) if credencial else None
     from .adaptadores import para_coletor
     fabrica = (lambda nome: para_coletor(nome, credencial, porta, timeout)) if credencial else None
+    acs_cliente = None
+    if os.environ.get("ACS_URL"):
+        from .acs import GenieAcs
+        try:
+            acs_cliente = GenieAcs(os.environ["ACS_URL"], os.environ.get("ACS_USUARIO") or None,
+                                   os.environ.get("ACS_SENHA") or None)
+        except ValueError as e:
+            print(f"configuração inválida: {e}", file=sys.stderr)
+            return 1
     if args.lldp:
         if not leitor:
             print("A leitura LLDP usa SNMP: configure SNMP_COMMUNITY ou SNMP_VERSION=3.", file=sys.stderr)
@@ -236,7 +278,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"agente ligado: {cliente.url} (SNMP {modo}; LLDP " +
           (f"a cada {lldp_horas:g} h)" if leitor and lldp_horas > 0 else "desligado)"))
     try:
-        return rodar(cliente, getter=getter, n=args.n, leitor_lldp=leitor, lldp_horas=lldp_horas, fabrica_olt=fabrica)
+        return rodar(cliente, getter=getter, n=args.n, leitor_lldp=leitor, lldp_horas=lldp_horas, fabrica_olt=fabrica,
+                     acs_cliente=acs_cliente)
     except KeyboardInterrupt:
         print("\nagente parado.")
         return 0

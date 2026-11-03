@@ -41,6 +41,13 @@ class Settings(BaseSettings):
     snmp_auth_password: SecretStr | None = None
     snmp_priv_protocol: Literal["AES"] = "AES"         # SNMPv3 authPriv: AES-128-CFB (RFC 3826)
     snmp_priv_password: SecretStr | None = None        # vazio: authNoPriv
+    # GenieACS (TR-069) que a plataforma consulta direto, para os provedores com ACS "genieacs".
+    # Fica no .env (e não numa tela) para nenhum provedor apontar a plataforma para um endereço
+    # qualquer. Num provedor com coletor remoto, quem consulta o ACS é o coletor (ACS_URL dele).
+    acs_url: str | None = None
+    acs_usuario: str | None = None
+    acs_senha: SecretStr | None = None
+    acs_timeout: float = Field(5.0, gt=0, le=30)
     model_config = SettingsConfigDict(env_file="../.env", extra="ignore")
     scheduler_enabled: bool = False      # desligado por padrão: ninguém coleta sem pedir
     scheduler_mode: str = "coleta"        # "coleta" (rede real) ou "simulacao" (laboratório)

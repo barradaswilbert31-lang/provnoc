@@ -107,8 +107,14 @@ def configuracao_do_acesso(user: Usuario = Depends(exigir(*EDITA))):
         olts = conn.execute(text(
             "SELECT name, adaptador, status FROM devices WHERE provedor_id = :p AND type = 'olt' ORDER BY name"),
             {"p": user.provedor_id}).all()
+    from . import acs
+    from .config import settings
+    with engine.connect() as conn:
+        modo_acs = acs.modo_do_provedor(conn, user.provedor_id)
     return {"limites": {"bom": lim.onu_rx_bom, "minimo": lim.onu_rx_min, "maximo": lim.onu_rx_max,
                         "quedas_amarelo": lim.onu_quedas_amarelo},
+            "acs": modo_acs, "acs_modos": acs.MODOS,
+            "acs_onde": "plataforma" if modo_acs != "genieacs" or settings.acs_url else "coletor",
             "adaptadores": {k: a.descricao for k, a in ADAPTADORES.items()},
             "olts": [{"nome": o.name, "adaptador": o.adaptador, "status": o.status} for o in olts]}
 
@@ -286,3 +292,54 @@ def simular_ponto(nome: str, acao: str, request: Request, user: Usuario = Depend
             {"f": falha, "a": aten, "p": user.provedor_id, "n": sorted(_subarvore(rede, nome))}).rowcount
         audit("simulacao_ponto", user.username, nome, f"{acao} em {n} ONUs", ip_de(request), conn)
     return {"ok": True, "acao": acao, "onus": n}
+
+
+
+# ---------- roteadores dos clientes (TR-069) ----------
+class ModoAcs(BaseModel):
+    acs: str | None = Field(None, max_length=12)
+
+
+@router.put("/acesso/acs")
+def definir_acs(body: ModoAcs, request: Request, user: Usuario = Depends(exigir("gestor"))):
+    from . import acs
+    valor = (body.acs or "").strip() or None
+    if valor is not None and valor not in acs.MODOS:
+        raise HTTPException(422, "Gerência dos roteadores: simulado, genieacs ou vazio")
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE provedores SET acs = :a WHERE id = :p"), {"a": valor, "p": user.provedor_id})
+        audit("acs_configurado", user.username, "provedor", valor or "sem gerência TR-069", ip_de(request), conn)
+    return configuracao_do_acesso(user)
+
+
+@router.post("/clientes/{cliente_id}/roteador/reiniciar")
+def reiniciar_roteador(cliente_id: int, request: Request, user: Usuario = Depends(exigir(*EDITA))):
+    from . import acs
+    try:
+        return acs.reiniciar(engine, user.provedor_id, cliente_id, user.username, ip_de(request))
+    except LookupError as e:
+        raise HTTPException(409 if "pendente" in str(e) else 422, str(e).strip("'"))
+
+
+SIM_ROTEADOR = {"sem_contato": ("sim_sem_contato", True), "wifi_desligado": ("sim_wifi_desligado", True)}
+
+
+@router.post("/simulate/roteador/{cliente_id}/{acao}")
+def simular_roteador(cliente_id: int, acao: str, request: Request, user: Usuario = Depends(usuario_atual)):
+    """sem_contato: o roteador para de falar com o ACS; wifi_desligado: as redes Wi-Fi desligam;
+    normal: volta tudo."""
+    _sim_ok(request, user)
+    if acao not in ("sem_contato", "wifi_desligado", "normal"):
+        raise HTTPException(422, "Ação: sem_contato, wifi_desligado ou normal")
+    sets = ("sim_sem_contato = false, sim_wifi_desligado = false" if acao == "normal"
+            else f"{SIM_ROTEADOR[acao][0]} = true")
+    with engine.begin() as conn:
+        n = conn.execute(text(f"UPDATE cpes SET {sets} FROM onus o WHERE o.id = cpes.onu_id AND o.cliente_id = :c "
+                              "AND o.provedor_id = :p"), {"c": cliente_id, "p": user.provedor_id}).rowcount
+        if not n:
+            raise HTTPException(404, "O ACS ainda não conhece o roteador deste cliente")
+        if acao == "sem_contato":            # o último contato fica para trás, como se fizesse dias
+            conn.execute(text("UPDATE cpes SET ultimo_contato = now() - interval '2 days' FROM onus o "
+                              "WHERE o.id = cpes.onu_id AND o.cliente_id = :c"), {"c": cliente_id})
+        audit("simulacao_roteador", user.username, f"cliente {cliente_id}", acao, ip_de(request), conn)
+    return {"ok": True, "acao": acao}

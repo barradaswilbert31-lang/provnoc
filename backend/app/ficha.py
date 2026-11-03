@@ -2,7 +2,7 @@
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
-from . import atendimento, clientes
+from . import acs, atendimento, clientes
 from .acesso import MOTIVO_TEXTO, limites_do_provedor
 from .incidents import codigo as codigo_incidente
 from .repository import load_rede
@@ -60,6 +60,7 @@ def montar(engine: Engine, provedor: int, cliente_id: int, user) -> dict:
                            {"o": onu_id}).one_or_none() if onu_id else None
     with engine.connect() as conn:
         lim = limites_do_provedor(conn, provedor)
+        c["roteador"] = acs.resumo_do_cliente(conn, onu_id, acs.modo_do_provedor(conn, provedor))
     c["limites"] = {"bom": lim.bom, "minimo": lim.minimo, "maximo": lim.maximo}
     c["caminho"] = caminho
     c["motivo_texto"] = MOTIVO_TEXTO.get(c["motivo"] or "", None)
