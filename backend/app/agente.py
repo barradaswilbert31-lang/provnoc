@@ -89,12 +89,38 @@ class Cliente:
         return self._pedir("POST", caminho, corpo)
 
 
-def montar_lote(alvos: list[dict], resultados: list[tuple[bool, dict | None]]) -> dict:
+def montar_lote(alvos: list[dict], resultados: list[tuple[bool, dict | None]], onus: list[dict] | None = None) -> dict:
     itens = []
     for a, (icmp, amostra) in zip(alvos, resultados):
         snmp = {"ok": True, **amostra} if amostra else {"ok": False}
         itens.append({"device": a["name"], "icmp": {"ok": icmp}, "snmp": snmp})
-    return {"sent_at": datetime.now(timezone.utc).isoformat(), "items": itens}
+    return {"sent_at": datetime.now(timezone.utc).isoformat(), "items": itens, "onus": onus or []}
+
+
+def ler_onus(olts: list[dict], fabrica: Callable[[str], object] | None) -> list[dict]:
+    """Lê as ONUs de cada OLT pedida pela plataforma, dentro da rede do provedor.
+
+    fabrica(adaptador) devolve o adaptador com a credencial SNMP do coletor (ou None, se este
+    coletor não sabe ler aquele tipo). Só vão para o lote as ONUs cadastradas na plataforma.
+    """
+    from .adaptadores import LeituraFalhou, Olt, OnuEsperada
+    saida = []
+    for o in olts:
+        adaptador = fabrica(o.get("adaptador", "")) if fabrica else None
+        if adaptador is None:
+            saida.append({"olt": o["nome"], "ok": False,
+                          "erro": "este coletor não lê esse tipo de OLT (SNMP desligado?)"})
+            continue
+        esperadas = set(o.get("onus", []))
+        try:
+            lidas = adaptador.ler(Olt(o["nome"], o.get("ip"), [OnuEsperada(s) for s in sorted(esperadas)]))
+        except LeituraFalhou as e:
+            saida.append({"olt": o["nome"], "ok": False, "erro": str(e)[:300]})
+            continue
+        saida.append({"olt": o["nome"], "ok": True, "leituras": [
+            {"serie": x.serie, "status": x.status, "motivo": x.motivo, "rx_dbm": x.rx_dbm}
+            for x in lidas if x.serie in esperadas]})
+    return saida
 
 
 def enviar_lldp(cliente, alvos: list[dict], leitor: Callable[[str], list], saida=print) -> dict:
@@ -114,7 +140,7 @@ def enviar_lldp(cliente, alvos: list[dict], leitor: Callable[[str], list], saida
 
 def rodar(cliente, pinger: Pinger = ping, getter: Callable | None = None, n: int | None = None,
           parar: threading.Event | None = None, saida=print, leitor_lldp: Callable | None = None,
-          lldp_horas: float = 6.0) -> int:
+          lldp_horas: float = 6.0, fabrica_olt: Callable | None = None) -> int:
     """Laço do agente. Devolve 0 ao terminar os n ciclos, 2 se o token foi recusado.
     Com leitor_lldp, também lê os vizinhos LLDP no primeiro ciclo e a cada lldp_horas."""
     parar = parar or threading.Event()
@@ -128,9 +154,11 @@ def rodar(cliente, pinger: Pinger = ping, getter: Callable | None = None, n: int
             intervalo = max(INTERVALO_MIN, min(int(cfg.get("intervalo", 60)), INTERVALO_MAX))
             alvos = [a for a in cfg.get("alvos", []) if a.get("ip")]
             resultados = sondar(alvos, pinger, getter)
-            resp = cliente.post("/collectors/ingest", montar_lote(alvos, resultados))
+            onus = ler_onus(cfg.get("olts", []), fabrica_olt)
+            resp = cliente.post("/collectors/ingest", montar_lote(alvos, resultados, onus))
             responderam = sum(1 for icmp, am in resultados if icmp or am)
-            saida(f"lote enviado: {responderam}/{len(alvos)} responderam")
+            saida(f"lote enviado: {responderam}/{len(alvos)} responderam"
+                  + (f"; ONUs de {sum(1 for o in onus if o['ok'])}/{len(onus)} OLT(s) lidas" if onus else ""))
             for linha in resp.get("mudancas", []):
                 saida(f"  • {linha}")
             if resp.get("ignorados"):
@@ -190,6 +218,8 @@ def main(argv: list[str] | None = None) -> int:
                                                "v3 com autenticação e criptografia AES" if credencial.cifra
                                                else "v3 com autenticação")
     leitor = (lambda ip: ler_vizinhos(ip, credencial, porta, timeout)) if credencial else None
+    from .adaptadores import para_coletor
+    fabrica = (lambda nome: para_coletor(nome, credencial, porta, timeout)) if credencial else None
     if args.lldp:
         if not leitor:
             print("A leitura LLDP usa SNMP: configure SNMP_COMMUNITY ou SNMP_VERSION=3.", file=sys.stderr)
@@ -206,7 +236,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"agente ligado: {cliente.url} (SNMP {modo}; LLDP " +
           (f"a cada {lldp_horas:g} h)" if leitor and lldp_horas > 0 else "desligado)"))
     try:
-        return rodar(cliente, getter=getter, n=args.n, leitor_lldp=leitor, lldp_horas=lldp_horas)
+        return rodar(cliente, getter=getter, n=args.n, leitor_lldp=leitor, lldp_horas=lldp_horas, fabrica_olt=fabrica)
     except KeyboardInterrupt:
         print("\nagente parado.")
         return 0

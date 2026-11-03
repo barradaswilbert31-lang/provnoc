@@ -7,6 +7,7 @@ import hashlib
 import re
 import secrets
 from dataclasses import dataclass
+from typing import Literal
 from datetime import datetime, timedelta, timezone
 
 from ipaddress import IPv4Address
@@ -64,9 +65,25 @@ class Item(BaseModel):
     snmp: Snmp | None = None
 
 
+class LeituraOnu(BaseModel):
+    serie: str = Field(pattern=r"^[A-Z0-9]{8,16}$")
+    status: Literal["online", "offline"]
+    motivo: Literal["los", "dying_gasp", "desconhecido"] | None = None
+    rx_dbm: float | None = Field(None, ge=-60, le=10)
+
+
+class OltLida(BaseModel):
+    """O que o coletor leu de uma OLT: as ONUs, ou ok falso se a OLT não respondeu."""
+    olt: str = Field(min_length=1, max_length=100)
+    ok: bool
+    erro: str | None = Field(None, max_length=300)
+    leituras: list[LeituraOnu] = Field(default_factory=list, max_length=10000)
+
+
 class Lote(BaseModel):
     sent_at: datetime
     items: list[Item] = Field(default_factory=list, max_length=2000)
+    onus: list[OltLida] = Field(default_factory=list, max_length=200)
 
 
 class VizinhoLldp(BaseModel):
@@ -162,10 +179,35 @@ def listar(engine: Engine, provedor: int | None = None) -> list[dict]:
 
 # ---------- configuração e lotes ----------
 def configuracao(engine: Engine, intervalo: int, provedor: int | None = None) -> dict:
-    """O que o coletor deve medir: só equipamentos do provedor com IP (CTOs são passivas)."""
+    """O que o coletor deve medir: só equipamentos do provedor com IP (CTOs são passivas), e as
+    OLTs cujas ONUs ele lê (adaptador SNMP), com os números de série das ONUs cadastradas."""
     return {"intervalo": intervalo,
             "alvos": [{"name": a["name"], "ip": a["ip"], "if_index": a["if_index"]}
-                      for a in alvos(engine, provedor) if a["ip"]]}
+                      for a in alvos(engine, provedor) if a["ip"]],
+            "olts": olts_do_coletor(engine, provedor)}
+
+
+def olts_do_coletor(engine: Engine, provedor: int | None) -> list[dict]:
+    from .acesso import olt_de
+    from .adaptadores import ADAPTADORES
+    from .repository import load_rede
+    with engine.connect() as conn:
+        p = provedor or principal(conn)
+        olts = {r.name: r for r in conn.execute(text(
+            "SELECT name, host(ip) AS ip, adaptador FROM devices WHERE provedor_id = :p AND type = 'olt' "
+            "AND ip IS NOT NULL AND adaptador IS NOT NULL ORDER BY name"), {"p": p})
+            if getattr(ADAPTADORES.get(r.adaptador), "remoto", False)}
+        if not olts:
+            return []
+        onus = conn.execute(text("SELECT o.numero_serie, d.name AS ponto FROM onus o JOIN devices d ON d.id = o.device_id "
+                                 "WHERE o.provedor_id = :p ORDER BY o.numero_serie"), {"p": p}).all()
+    rede = load_rede(engine, p)
+    series: dict[str, list[str]] = {n: [] for n in olts}
+    for o in onus:
+        dono = olt_de(rede, o.ponto)
+        if dono in series:
+            series[dono].append(o.numero_serie)
+    return [{"nome": n, "ip": r.ip, "adaptador": r.adaptador, "onus": series[n]} for n, r in olts.items()]
 
 
 def _sinal(engine: Engine, coletor: Coletor, ip: str | None) -> None:
@@ -203,8 +245,11 @@ def receber(engine: Engine, coletor: Coletor, lote: Lote, ip: str | None) -> dic
             amostras[it.device] = {"rtt_ms": it.snmp.rtt_ms, "uptime_s": it.snmp.uptime_s,
                                    "if_status": it.snmp.if_status}
 
+    from .adaptadores import LeituraOnu as Leitura
+    onus = {o.olt: ([Leitura(x.serie, x.status, x.motivo, x.rx_dbm) for x in o.leituras] if o.ok else None)
+            for o in lote.onus}
     with trava(engine, "ciclo") as consegui:
         if not consegui:
             return {"aplicado": False, "motivo": "outro ciclo em andamento", "ignorados": ignorados}
-        mudancas = aplicar(engine, diretos, amostras, todos, coletor.provedor_id)
+        mudancas = aplicar(engine, diretos, amostras, todos, coletor.provedor_id, onus)
     return {"aplicado": True, "mudancas": mudancas, "ignorados": ignorados[:50]}

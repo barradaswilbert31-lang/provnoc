@@ -81,7 +81,8 @@ def streaks(engine: Engine, provedor: int | None = None) -> dict[str, int]:
 
 
 def run_cycle(engine: Engine, observacoes: dict[str, bool] | None = None,
-              amostras: dict[str, dict] | None = None, provedor: int | str | None = None) -> list[str]:
+              amostras: dict[str, dict] | None = None, provedor: int | str | None = None,
+              onus_remotas: dict | None = None) -> list[str]:
     """Um ciclo de coleta: grava as medições, atualiza o estado, gera alertas e sincroniza incidentes.
 
     observacoes: nome -> True se respondeu. Sem ela, usa a falha simulada (sim_fault).
@@ -91,7 +92,7 @@ def run_cycle(engine: Engine, observacoes: dict[str, bool] | None = None,
     """
     resumo: list[str] = []
     for p in provedores_do_ciclo(engine, provedor):
-        resumo += _ciclo(engine, p, observacoes, amostras or {})
+        resumo += _ciclo(engine, p, observacoes, amostras or {}, onus_remotas)
     return resumo
 
 
@@ -100,7 +101,8 @@ def run_cycle_todos(engine: Engine) -> list[str]:
     return run_cycle(engine, provedor=TODOS)
 
 
-def _ciclo(engine: Engine, provedor: int, observacoes: dict[str, bool] | None, amostras: dict[str, dict]) -> list[str]:
+def _ciclo(engine: Engine, provedor: int, observacoes: dict[str, bool] | None, amostras: dict[str, dict],
+           onus_remotas: dict | None = None) -> list[str]:
     mudancas: list[str] = []
     medicoes: list[dict] = []
     alertas: list[dict] = []
@@ -112,7 +114,8 @@ def _ciclo(engine: Engine, provedor: int, observacoes: dict[str, bool] | None, a
                for r in linhas}
         # rede de acesso: as ONUs de cada OLT que respondeu; uma CTO ou porta PON com metade ou
         # mais das ONUs fora do ar conta como fora do ar (fibra rompida, splitter, energia)
-        resumo_onus, pelas_onus = acesso.coletar(conn, provedor, load_rede(engine, provedor), obs)
+        resumo_onus, pelas_onus = acesso.coletar(conn, provedor, load_rede(engine, provedor), obs,
+                                                 remotas=onus_remotas)
         mudancas += resumo_onus
         for r in linhas:
             ok = obs[r.name] and r.name not in pelas_onus
