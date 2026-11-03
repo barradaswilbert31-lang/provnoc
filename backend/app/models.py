@@ -80,10 +80,15 @@ class Device(Base):
     if_ok_streak: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     # só nas OLTs: como ler o estado das ONUs (app/adaptadores.py); vazio, a OLT não é lida
     adaptador: Mapped[str | None] = mapped_column(String(20))
+    # posição no mapa da rede (graus decimais, WGS 84); vazia, o equipamento fica fora do mapa
+    latitude: Mapped[float | None] = mapped_column(Float)
+    longitude: Mapped[float | None] = mapped_column(Float)
 
     __table_args__ = (
         CheckConstraint("type IN ('router','pop','olt','pon','cto','switch','radio')", name="ck_devices_type"),
         CheckConstraint("adaptador IS NULL OR type = 'olt'", name="ck_devices_adaptador"),
+        CheckConstraint("(latitude IS NULL) = (longitude IS NULL) AND (latitude IS NULL OR "
+                        "(latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180))", name="ck_devices_posicao"),
         CheckConstraint("status IN ('up','down','unknown')", name="ck_devices_status"),
         CheckConstraint("clients >= 0", name="ck_devices_clients"),
         UniqueConstraint("provedor_id", "name", name="uq_devices_provedor_nome"),

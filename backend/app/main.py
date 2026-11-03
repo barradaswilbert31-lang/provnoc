@@ -82,7 +82,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+# img-src: as imagens do mapa da rede vêm do OpenStreetMap (só imagens; nenhum script de fora)
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; "
        "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 
 
@@ -508,6 +509,9 @@ def topology(user: Usuario = Depends(usuario_atual)):
     ultimas = _ultimas_medicoes(user.provedor_id)
     with engine.connect() as conn:
         em_manutencao = manutencao.cobertos(conn, user.provedor_id, rede)
+        posicao = {r.name: (r.latitude, r.longitude) for r in conn.execute(text(
+            "SELECT name, latitude, longitude FROM devices WHERE provedor_id = :p AND latitude IS NOT NULL"),
+            {"p": user.provedor_id})}
     vazio = {"rtt_ms": None, "uptime_s": None, "if_status": None}
     resposta = []
     for n in sorted(rede.values(), key=lambda x: x.name):
@@ -521,8 +525,31 @@ def topology(user: Usuario = Depends(usuario_atual)):
                          "clients": n.clients, "clients_total": total,
                          "fail_streak": falhas.get(n.name, 0), "down_after": DOWN_AFTER,
                          "manutencao": n.name in em_manutencao,
+                         "latitude": posicao.get(n.name, (None, None))[0],
+                         "longitude": posicao.get(n.name, (None, None))[1],
                          **ultimas.get(n.name, vazio)})
     return resposta
+
+
+class Posicao(BaseModel):
+    latitude: float | None = Field(None, ge=-90, le=90)
+    longitude: float | None = Field(None, ge=-180, le=180)
+
+
+@app.put("/devices/{nome}/posicao")
+def posicionar_equipamento(nome: str, body: Posicao, request: Request, user: Usuario = Depends(exigir("noc", "gestor"))):
+    """Coloca (ou tira, com os dois vazios) o equipamento no mapa da rede."""
+    if (body.latitude is None) != (body.longitude is None):
+        raise HTTPException(422, "Informe latitude e longitude juntas (ou as duas vazias para tirar do mapa)")
+    with engine.begin() as conn:
+        n = conn.execute(text("UPDATE devices SET latitude = :la, longitude = :lo WHERE provedor_id = :p AND name = :n"),
+                         {"la": body.latitude, "lo": body.longitude, "p": user.provedor_id, "n": nome}).rowcount
+        if not n:
+            raise HTTPException(404, "Equipamento não encontrado")
+        audit("equipamento_posicao", user.username, nome,
+              f"{body.latitude:.6f}, {body.longitude:.6f}" if body.latitude is not None else "fora do mapa",
+              ip_de(request), conn)
+    return {"nome": nome, "latitude": body.latitude, "longitude": body.longitude}
 
 
 @app.get("/devices/{nome}/measurements")

@@ -278,6 +278,7 @@ def main() -> None:
     fd = sub.add_parser("ftth-demo", help="cria o provedor de demonstração FTTH (2 OLTs, 8 PONs, 240 clientes)")
     fd.add_argument("--recriar", action="store_true", help="apaga o provedor de demonstração e cria de novo")
     fd.add_argument("--apagar", action="store_true", help="só apaga o provedor de demonstração")
+    fd.add_argument("--posicoes", action="store_true", help="põe (ou repõe) a rede de demonstração no mapa, sem recriar")
     pl = sub.add_parser("piloto-lab", help="piloto de laboratório: rede FTTH simulada, ocorrências sorteadas e relatório P1-P6")
     pl.add_argument("--ciclos", type=int, default=600, help="ciclos de coleta (20 a 5000; padrão 600 = 10 h simuladas)")
     pl.add_argument("--semente", type=int, default=7, help="semente do sorteio (a mesma semente repete o piloto)")
@@ -335,6 +336,9 @@ def main() -> None:
 
     if args.cmd == "ftth-demo":
         from . import demo_ftth
+        if args.posicoes:
+            print(f"{demo_ftth.posicionar(engine, forcar=True)} equipamento(s) colocados no mapa.")
+            return
         if args.apagar or args.recriar:
             print("Provedor de demonstração apagado." if demo_ftth.apagar(engine) else "Não havia provedor de demonstração.")
             if args.apagar:

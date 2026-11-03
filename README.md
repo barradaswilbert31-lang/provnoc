@@ -132,6 +132,20 @@ Quando a mesma causa raiz volta a cair até **30 minutos** depois de o chamado i
 - **Novo chamado:** um chamado já fechado pelo técnico, ou resolvido há mais de 30 minutos, dá lugar a um chamado novo.
 - **Métricas:** os alertas de todas as quedas ficam no mesmo chamado. Cinco quedas da OLT-02 dão 25 alertas e 1 chamado.
 
+## Topologia em diagrama e mapa da rede
+
+**Topologia:** a árvore é desenhada da esquerda para a direita, com linhas ligando cada pai aos filhos.
+- A cor mostra o estado; a causa raiz fica em destaque, e o pai reserva aparece tracejado.
+- Arraste para mover e use os botões (ou Ctrl + roda) para o zoom.
+- Recolha um ramo pelo botão na ponta do equipamento, ou todas as CTOs de uma vez.
+- "Localizar" abre e destaca qualquer equipamento.
+
+**Mapa da rede:** cada equipamento aparece no lugar dele na cidade, sobre o mapa do OpenStreetMap, ligado ao pai e colorido pelo estado.
+- O NOC ou o gestor posiciona um equipamento escolhendo o nome e clicando no mapa (`PUT /devices/{nome}/posicao`).
+- A política de segurança da página libera só as imagens de `tile.openstreetmap.org`.
+- Sem internet, o mapa fica sem fundo, mas os equipamentos continuam lá.
+- A rede de demonstração já vem posicionada em Belém. Para repor as posições: `python -m app.cli ftth-demo --posicoes`.
+
 ## Clientes, ONUs e atendimento (rede de acesso FTTH)
 
 Cada cliente tem um cadastro técnico **pseudonimizado** (código no ERP, plano, situação e a ONU, ligada numa CTO ou porta PON) e uma cor que resume a conexão:
