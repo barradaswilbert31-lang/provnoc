@@ -59,7 +59,8 @@ def collect(engine: Engine, pinger: Pinger = ping, snmp_getter="auto", workers: 
 
 
 def aplicar(engine: Engine, diretos: dict[str, bool], amostras: dict[str, dict],
-            todos: list[dict] | None = None, provedor: int | None = None) -> list[str]:
+            todos: list[dict] | None = None, provedor: int | None = None,
+            onus_remotas: dict | None = None) -> list[str]:
     """Aplica uma rodada de medições, venha do coletor local ou de um coletor remoto.
 
     As CTOs herdam a observação do pai, e uma rodada em que nada respondeu é descartada
@@ -71,7 +72,7 @@ def aplicar(engine: Engine, diretos: dict[str, bool], amostras: dict[str, dict],
         return ["Coleta suspeita: nenhum equipamento respondeu; ciclo descartado"]
     provedor = provedor or principal(engine)
     obs = inferir(todos if todos is not None else alvos(engine, provedor), diretos)
-    return run_cycle(engine, obs, amostras, provedor)
+    return run_cycle(engine, obs, amostras, provedor, onus_remotas)
 
 
 def collect_cycle(engine: Engine, pinger: Pinger = ping, snmp_getter="auto",

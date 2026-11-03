@@ -85,11 +85,16 @@ def _ramo_ate_olt(rede, ponto: str) -> list[str]:
     return saida
 
 
-def coletar(conn, provedor: int, rede, obs: dict[str, bool], adaptadores=None) -> tuple[list[str], set[str]]:
+def coletar(conn, provedor: int, rede, obs: dict[str, bool], adaptadores=None,
+            remotas: dict | None = None) -> tuple[list[str], set[str]]:
     """Lê as ONUs de cada OLT que tem adaptador e atualiza o estado delas.
 
     OLT sem resposta neste ciclo (obs falso) ou que falhou na leitura: as ONUs dela ficam sem
     leitura (cinza), sem conclusão. Devolve (resumo, pontos passivos que caíram pelas ONUs).
+
+    remotas: num ciclo que veio de um coletor remoto, as leituras que ele fez dentro da rede do
+    provedor, por OLT ({olt: [LeituraOnu] ou None se a leitura falhou}). As OLTs de adaptador
+    remoto usam só isso; o simulador continua rodando aqui.
     """
     from sqlalchemy import text
     from .adaptadores import ADAPTADORES, LeituraFalhou, Olt, OnuEsperada
@@ -121,8 +126,15 @@ def coletar(conn, provedor: int, rede, obs: dict[str, bool], adaptadores=None) -
         alvo = Olt(nome, cfg.ip, [OnuEsperada(o.numero_serie, o.sim_falha, o.sim_atenuacao,
                                               any(x in em_falha for x in _ramo_ate_olt(rede, o.ponto)))
                                   for o in lista])
+        adaptador = adaptadores[cfg.adaptador]
         try:
-            lidas = {l.serie: l for l in adaptadores[cfg.adaptador].ler(alvo)}
+            if remotas is not None and getattr(adaptador, "remoto", False):
+                if remotas.get(nome) is None:
+                    raise LeituraFalhou("o coletor remoto não conseguiu ler esta OLT" if nome in remotas
+                                        else "o coletor remoto não mandou leitura desta OLT")
+                lidas = {l.serie: l for l in remotas[nome]}
+            else:
+                lidas = {l.serie: l for l in adaptador.ler(alvo)}
         except LeituraFalhou as e:
             resumo.append(f"ONUs de {nome} sem leitura: {e}")
             lidas = {}

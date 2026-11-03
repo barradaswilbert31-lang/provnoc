@@ -44,6 +44,7 @@ class LeituraFalhou(RuntimeError):
 
 class Adaptador(Protocol):
     descricao: str
+    remoto: bool          # True: pode ser lido pelo coletor remoto, dentro da rede do provedor
 
     def ler(self, olt: Olt) -> list[LeituraOnu]: ...
 
@@ -57,6 +58,7 @@ class Simulado:
     """Simulador de OLT: sinal estável com pequena oscilação; queda por LOS quando a ONU ou o ramo
     dela (CTO/porta PON) tem falha simulada; dying gasp quando a falha simulada é de energia."""
     descricao = "Simulador de OLT (laboratório)"
+    remoto = False        # usa o estado simulado do banco: só roda na plataforma
 
     def __init__(self, ruido: float = 0.15, rng: random.Random | None = None):
         self.ruido = ruido
@@ -96,7 +98,9 @@ PERFIL_LAB = Perfil("laboratório", serie=LAB + ".2", status=LAB + ".3", rx=LAB 
 
 
 class Snmp:
-    """Lê a tabela de ONUs da OLT por SNMP (walk de cada coluna), com a credencial do .env."""
+    """Lê a tabela de ONUs da OLT por SNMP (walk de cada coluna), com a credencial do .env (na
+    plataforma) ou a do coletor remoto (veja para_coletor)."""
+    remoto = True
 
     def __init__(self, perfil: Perfil, descricao: str, porta: int | None = None, credencial=None,
                  timeout: float | None = None):
@@ -134,6 +138,14 @@ class Snmp:
             motivo = None if on else p.motivos.get(motivos.get(idx), "desconhecido")
             saida.append(LeituraOnu(serie.strip().upper(), "online" if on else "offline", motivo, dbm if on else None))
         return saida
+
+
+def para_coletor(nome: str, credencial, porta: int, timeout: float) -> "Snmp | None":
+    """O mesmo adaptador, com a credencial SNMP do coletor remoto. None: não é lido pelo coletor."""
+    a = ADAPTADORES.get(nome)
+    if not isinstance(a, Snmp):
+        return None
+    return Snmp(a.perfil, a.descricao, porta=porta, credencial=credencial, timeout=timeout)
 
 
 ADAPTADORES: dict[str, Adaptador] = {
