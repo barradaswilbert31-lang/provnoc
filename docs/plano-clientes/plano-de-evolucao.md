@@ -1,8 +1,8 @@
 # ProvNOC: monitoramento de clientes, cadastro e atendimento
 
 **Para quem é:** a equipe, o professor e a banca.
-**Situação:** fases 1A a 1E implementadas e testadas (simulador de OLT). Fases 2 e 3 continuam planejadas.
-**Versão:** 2.1, novembro de 2026. Esta versão revisa o plano de evolução (v1) e registra o que foi feito.
+**Situação:** fases 1A a 1E e 2 implementadas e testadas (simulador de OLT; GenieACS em laboratório). A fase 3 continua planejada.
+**Versão:** 2.2, novembro de 2026. Esta versão revisa o plano de evolução (v1) e registra o que foi feito.
 
 ## 1. Resumo
 
@@ -139,7 +139,7 @@ Roteiro:
 | 1D | Ficha "Conexão", resumo no painel, alerta preventivo | Feito |
 | 1E | Atendimento: sugestão, decisão, visita, fila do técnico, escalar, fechar em lote, indicadores | Feito (enxuto) |
 | 2a | Leitura das ONUs pelo coletor remoto, dentro da rede do provedor | Feito |
-| 2b | GenieACS (TR-069): roteador, Wi-Fi, reinício remoto | Planejado |
+| 2b | GenieACS (TR-069): roteador, Wi-Fi, aparelhos conectados, reinício remoto (validado contra o GenieACS em Docker) | Feito |
 | 3 | Perfis de OIDs de fabricantes reais validados em OLT; limites por OLT; disponibilidade mensal por cliente | Planejado |
 
 ## 10. Riscos
@@ -147,7 +147,7 @@ Roteiro:
 | Risco | Resposta |
 |---|---|
 | Nunca foi testado com OLT real | Dito abertamente. A camada de adaptador está pronta, e o SNMP de verdade já é testado contra o agente simulado |
-| Leitura a cada ciclo perde quedas curtas | Complementar com SNMP traps da OLT (fase 2) |
+| Leitura a cada ciclo perde quedas curtas | Complementar com SNMP traps da OLT (fase 3) |
 | Carga na OLT | Walk por coluna e um ciclo por vez (trava do agendador); intervalo configurável |
 | A OLT só é alcançável de dentro da rede do provedor | O coletor remoto lê as OLTs de adaptador SNMP lá dentro e manda as leituras no lote; se ele não consegue ler uma OLT, as ONUs dela ficam cinza |
 | Sugestão errada manda técnico à toa | O indicador sugerido × encontrado mostra onde a regra erra, e o NOC pode mudar a sugestão justificando |

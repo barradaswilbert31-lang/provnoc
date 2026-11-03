@@ -80,10 +80,42 @@ class OltLida(BaseModel):
     leituras: list[LeituraOnu] = Field(default_factory=list, max_length=10000)
 
 
+class Wifi(BaseModel):
+    banda: str = Field(max_length=20)
+    ativo: bool
+
+
+class LeituraCpe(BaseModel):
+    serie: str = Field(pattern=r"^[A-Z0-9]{8,16}$")
+    acs_id: str | None = Field(None, max_length=200)
+    fabricante: str | None = Field(None, max_length=60)
+    modelo: str | None = Field(None, max_length=60)
+    firmware: str | None = Field(None, max_length=60)
+    ultimo_contato: datetime | None = None
+    uptime_s: int | None = Field(None, ge=0)
+    wifi: list[Wifi] = Field(default_factory=list, max_length=8)
+    aparelhos: int | None = Field(None, ge=0, le=1000)
+
+
+class AcsLido(BaseModel):
+    """O que o coletor leu do ACS (GenieACS) do provedor."""
+    ok: bool
+    erro: str | None = Field(None, max_length=300)
+    leituras: list[LeituraCpe] = Field(default_factory=list, max_length=20000)
+
+
+class TarefaFeita(BaseModel):
+    id: int
+    ok: bool
+    resultado: str | None = Field(None, max_length=300)
+
+
 class Lote(BaseModel):
     sent_at: datetime
     items: list[Item] = Field(default_factory=list, max_length=2000)
     onus: list[OltLida] = Field(default_factory=list, max_length=200)
+    acs: AcsLido | None = None
+    tarefas_acs: list[TarefaFeita] = Field(default_factory=list, max_length=100)
 
 
 class VizinhoLldp(BaseModel):
@@ -184,7 +216,20 @@ def configuracao(engine: Engine, intervalo: int, provedor: int | None = None) ->
     return {"intervalo": intervalo,
             "alvos": [{"name": a["name"], "ip": a["ip"], "if_index": a["if_index"]}
                       for a in alvos(engine, provedor) if a["ip"]],
-            "olts": olts_do_coletor(engine, provedor)}
+            "olts": olts_do_coletor(engine, provedor), **acs_do_coletor(engine, provedor)}
+
+
+def acs_do_coletor(engine: Engine, provedor: int | None) -> dict:
+    """Se o ACS do provedor é um GenieACS que a plataforma não alcança (sem ACS_URL no .env), o
+    coletor lê os roteadores e executa os pedidos de reinício."""
+    from . import acs
+    from .config import settings
+    with engine.connect() as conn:
+        p = provedor or principal(conn)
+        if acs.modo_do_provedor(conn, p) != "genieacs" or settings.acs_url:
+            return {}
+        series = conn.execute(text("SELECT numero_serie FROM onus WHERE provedor_id = :p ORDER BY 1"), {"p": p}).scalars().all()
+        return {"acs": {"series": series}, "tarefas_acs": acs.pendentes(conn, p)}
 
 
 def olts_do_coletor(engine: Engine, provedor: int | None) -> list[dict]:
@@ -245,11 +290,18 @@ def receber(engine: Engine, coletor: Coletor, lote: Lote, ip: str | None) -> dic
             amostras[it.device] = {"rtt_ms": it.snmp.rtt_ms, "uptime_s": it.snmp.uptime_s,
                                    "if_status": it.snmp.if_status}
 
+    from . import acs
     from .adaptadores import LeituraOnu as Leitura
     onus = {o.olt: ([Leitura(x.serie, x.status, x.motivo, x.rx_dbm) for x in o.leituras] if o.ok else None)
             for o in lote.onus}
+    acs_remoto = None
+    if lote.acs is not None:
+        acs_remoto = {"ok": lote.acs.ok, "erro": lote.acs.erro, "leituras": [
+            acs.LeituraCpe(**{**x.model_dump(), "wifi": [w.model_dump() for w in x.wifi]}) for x in lote.acs.leituras]}
+    for t in lote.tarefas_acs:
+        acs.concluir(engine, t.id, t.ok, t.resultado, coletor.provedor_id)
     with trava(engine, "ciclo") as consegui:
         if not consegui:
             return {"aplicado": False, "motivo": "outro ciclo em andamento", "ignorados": ignorados}
-        mudancas = aplicar(engine, diretos, amostras, todos, coletor.provedor_id, onus)
+        mudancas = aplicar(engine, diretos, amostras, todos, coletor.provedor_id, onus, acs_remoto)
     return {"aplicado": True, "mudancas": mudancas, "ignorados": ignorados[:50]}

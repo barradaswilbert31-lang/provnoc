@@ -1990,7 +1990,7 @@ function painelConfigAcesso(cfg) {
   const num = (id, v, rotulo, dica) => campo(rotulo, id, h("input", { id, type: "number", step: "0.5", value: v, required: "" }), dica);
   return h("details", { class: "card dobra", open: state.cfgAberto ? "" : false,
       ontoggle: ev => { state.cfgAberto = ev.target.open; } },
-    h("summary", {}, icone("chave"), "Limites de sinal e leitura das OLTs"),
+    h("summary", {}, icone("chave"), "Limites de sinal, OLTs e roteadores"),
     h("form", { class: "form", onsubmit: ev => {
         ev.preventDefault();
         const f = ev.target, n = id => Number(f.querySelector("#" + id).value);
@@ -2007,6 +2007,18 @@ function painelConfigAcesso(cfg) {
       num("l-quedas", l.quedas_amarelo, "Quedas em 24 h para amarelo", null),
       h("p", { class: "dica form-cab" }, "Padrão: GPON classe B+ (−8 a −25 verde, −25 a −27 amarelo). Óptica classe C+ tolera sinais mais fracos."),
       h("div", { class: "form-fim" }, h("button", { class: "btn primary", type: "submit" }, icone("check"), "Salvar limites"))),
+    h("h3", { class: "secao" }, "Roteadores dos clientes (TR-069)"),
+    h("div", { class: "chips" },
+      h("select", { "aria-label": "Gerência dos roteadores", onchange: async ev => {
+          try {
+            await api("/acesso/acs", { method: "PUT", json: { acs: ev.target.value || null } });
+            toast("Gerência dos roteadores salva.", "ok");
+            desenhar(true);
+          } catch (e) { toast(e.message); }
+        } }, opcoes(cfg.acs_modos, cfg.acs || "", "Sem gerência TR-069")),
+      cfg.acs === "genieacs" ? chip(cfg.acs_onde === "coletor" ? "Lido pelo coletor remoto (ACS_URL do coletor)"
+        : "Lido pela plataforma (ACS_URL do .env)", "info") : null),
+    h("p", { class: "dica" }, "O endereço do GenieACS fica no .env da plataforma ou no coletor remoto, nunca nesta tela."),
     h("h3", { class: "secao" }, "Como cada OLT é lida"),
     h("table", { class: "tabela cartoes" }, h("thead", {}, h("tr", {}, h("th", {}, "OLT"), h("th", {}, "Adaptador"))),
       h("tbody", {}, cfg.olts.map(o => h("tr", {}, celula("OLT", h("a", { href: ligacao(o.nome) }, o.nome)),
@@ -2236,6 +2248,7 @@ async function telaCliente(id) {
   return shell("Cliente " + c.codigo, textoConexao(c), [voltar], [
     coletiva,
     h("div", { class: "grid cols" }, conexao, cadastro),
+    cardRoteador(c),
     sinal,
     atend,
     h("div", { class: "card" }, h("h3", {}, "Últimas quedas"), quedas),
@@ -2247,6 +2260,60 @@ function duracaoCurta(seg) {
   if (seg < 60) return seg + " s";
   if (seg < 3600) return Math.round(seg / 60) + " min";
   return Math.floor(seg / 3600) + " h " + Math.round((seg % 3600) / 60) + " min";
+}
+
+
+// ---------- roteador do cliente (TR-069) ----------
+const ESTADO_TAREFA = { pendente: ["Pendente", "warn"], feita: ["Feito", "ok"], falhou: ["Falhou", "bad"] };
+
+function cardRoteador(c) {
+  const r = c.roteador;
+  if (!r || !r.modo) return null;
+  const cpe = r.cpe;
+  const pode = podeEditarClientes();
+  const reiniciar = pode && cpe ? botao("Reiniciar roteador", async () => {
+    if (!confirm("Reiniciar o roteador do cliente " + c.codigo + "? A internet dele cai por 1 a 2 minutos.")) return;
+    try {
+      const t = await api("/clientes/" + c.id + "/roteador/reiniciar", { method: "POST" });
+      toast(t.estado === "feita" ? (t.resultado || "Roteador reiniciado.") : t.estado === "pendente"
+        ? "Pedido enviado: o coletor repassa ao roteador no próximo ciclo." : (t.resultado || "Não foi possível reiniciar."),
+        t.estado === "falhou" ? "bad" : "ok");
+    } catch (e) { toast(e.message); }
+    desenhar(true);
+  }, "ghost", "restaurar") : null;
+  const info = linhas => h("dl", { class: "info" }, linhas.filter(Boolean).flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
+  let corpo;
+  if (!cpe) {
+    corpo = vazio("info", "O ACS ainda não conhece este roteador",
+      "Ele aparece aqui depois do primeiro contato com a gerência TR-069 (" + (r.descricao || r.modo) + ").");
+  } else {
+    const wifiDesligado = cpe.wifi.length && !cpe.wifi.some(w => w.ativo);
+    corpo = [
+      cpe.sem_contato ? h("div", { class: "notice warn" }, icone("alerta"), h("span", {},
+        "O roteador não fala com a gerência há mais de um dia: pode estar desligado ou desconectado da ONU.")) : null,
+      wifiDesligado ? h("div", { class: "notice warn" }, icone("alerta"), h("span", {},
+        "O Wi-Fi está desligado em todas as bandas: os aparelhos sem cabo ficam sem internet.")) : null,
+      info([
+        ["Aparelho", [cpe.fabricante, cpe.modelo].filter(Boolean).join(" ") || "—"],
+        ["Último contato", cpe.ultimo_contato ? quando(cpe.ultimo_contato) + " (" + atras(cpe.ultimo_contato) + ")" : "nunca"],
+        ["Ligado há", cpe.uptime_s != null ? (cpe.uptime_s < 600 ? "menos de 10 min (reiniciou há pouco)" : duracao(cpe.uptime_s)) : "—"],
+        ["Wi-Fi", cpe.wifi.length ? h("span", { class: "chips" }, cpe.wifi.map(w => chip(w.banda + (w.ativo ? " ligado" : " desligado"), w.ativo ? "ok" : "bad"))) : "—"],
+        ["Aparelhos conectados", cpe.aparelhos != null ? String(cpe.aparelhos) : "—"],
+        ["Firmware", cpe.firmware || "—"],
+      ]),
+      h("p", { class: "dica" }, "Por LGPD, o ProvNOC não guarda o nome da rede, a senha nem a lista de aparelhos: só quantos estão conectados."),
+    ];
+  }
+  const tarefas = r.tarefas.length ? h("ul", { class: "lista-curta" }, r.tarefas.map(t => h("li", {},
+    chip(...(ESTADO_TAREFA[t.estado] || [t.estado, "mute"])), " Reinício pedido por " + t.pedida_por + " em " + quando(t.pedida_em)
+    + (t.resultado ? " · " + t.resultado : "")))) : null;
+  const sim = state.user.role === "noc" && cpe ? h("div", { class: "chips" }, h("span", { class: "rotulo muted" }, "Simulação:"),
+    botao("Sem contato", () => simular("/simulate/roteador/" + c.id + "/sem_contato", "O roteador parou de falar com o ACS. Avance o ciclo."), "ghost", "raio"),
+    botao("Wi-Fi desligado", () => simular("/simulate/roteador/" + c.id + "/wifi_desligado", "Wi-Fi desligado. Avance o ciclo."), "ghost", "raio"),
+    botao("Normal", () => simular("/simulate/roteador/" + c.id + "/normal", "Roteador normal. Avance o ciclo."), "ghost", "reparar")) : null;
+  return h("div", { class: "card" },
+    h("div", { class: "card-cab" }, h("h3", {}, icone("servidor"), "Roteador do cliente (TR-069)"), reiniciar),
+    corpo, tarefas, sim);
 }
 
 // ---------- atendimentos ----------

@@ -137,6 +137,25 @@ Quando a mesma causa raiz volta a cair até **30 minutos** depois de o chamado i
 - **Novo chamado:** um chamado já fechado pelo técnico, ou resolvido há mais de 30 minutos, dá lugar a um chamado novo.
 - **Métricas:** os alertas de todas as quedas ficam no mesmo chamado. Cinco quedas da OLT-02 dão 25 alertas e 1 chamado.
 
+## Roteador do cliente (TR-069 / GenieACS)
+
+A ficha do cliente mostra o roteador como a gerência TR-069 vê, e o NOC pode reiniciá-lo à distância. O painel mostra:
+- se ele fala com o ACS e quando foi o último contato;
+- há quanto tempo está ligado;
+- o Wi-Fi ligado ou desligado em cada banda;
+- quantos aparelhos estão conectados.
+
+A sugestão de atendimento usa isso: com a conexão óptica verde e o Wi-Fi desligado, ela sugere religar à distância antes de uma visita.
+
+**LGPD:** o ProvNOC não guarda o nome da rede, a senha, MACs nem nomes de aparelhos, só quantos estão conectados.
+
+**Como configurar:**
+- Gerência por provedor: "simulado" (demonstração) ou "GenieACS". O gestor escolhe em *Clientes → Limites de sinal, OLTs e roteadores*.
+- O endereço do GenieACS fica no `.env` da plataforma ou no `agente.env` do coletor remoto (`ACS_URL`, `ACS_USUARIO`, `ACS_SENHA`), nunca numa tela.
+- Com o coletor, os roteadores são lidos a cada ciclo e os pedidos de reinício seguem no ciclo seguinte.
+
+**Validação:** foi feita contra o GenieACS de verdade em Docker, com a leitura e o reinício. Veja [lab/genieacs/LEIA-ME.md](lab/genieacs/LEIA-ME.md), inclusive a provision que o GenieACS do provedor precisa ter.
+
 ## Topologia em diagrama e mapa da rede
 
 **Topologia:** a árvore é desenhada da esquerda para a direita, com linhas ligando cada pai aos filhos.

@@ -44,6 +44,8 @@ class Provedor(Base):
     onu_rx_min: Mapped[float] = mapped_column(Float, default=-27.0, server_default="-27")
     onu_rx_max: Mapped[float] = mapped_column(Float, default=-8.0, server_default="-8")
     onu_quedas_amarelo: Mapped[int] = mapped_column(Integer, default=3, server_default="3")
+    # gerência dos roteadores dos clientes (TR-069): vazio (não lê), "simulado" ou "genieacs"
+    acs: Mapped[str | None] = mapped_column(String(12))
 
     __table_args__ = (
         # um único provedor da plataforma
@@ -456,3 +458,45 @@ class AtendimentoEvento(Base):
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     autor: Mapped[str] = mapped_column(String(30))
     descricao: Mapped[str] = mapped_column(Text)
+
+
+class Cpe(Base):
+    """O roteador do cliente (CPE) como o ACS (TR-069) vê: só o que ajuda o atendimento. Por LGPD,
+    nada de nome da rede Wi-Fi, MAC ou nome dos aparelhos: só quantos estão conectados."""
+    __tablename__ = "cpes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    onu_id: Mapped[int] = mapped_column(ForeignKey("onus.id", ondelete="CASCADE"), unique=True)
+    acs_id: Mapped[str | None] = mapped_column(String(200))          # identificador do aparelho no ACS
+    fabricante: Mapped[str | None] = mapped_column(String(60))
+    modelo: Mapped[str | None] = mapped_column(String(60))
+    firmware: Mapped[str | None] = mapped_column(String(60))
+    ultimo_contato: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))   # último Inform
+    uptime_s: Mapped[int | None] = mapped_column(BigInteger)
+    wifi: Mapped[list | None] = mapped_column(JSONB)                 # [{"banda": "2,4 GHz", "ativo": true}]
+    aparelhos: Mapped[int | None] = mapped_column(Integer)
+    lido_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # simulação (laboratório)
+    sim_sem_contato: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    sim_wifi_desligado: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+
+
+class AcsTarefa(Base):
+    """Pedido ao roteador do cliente (por enquanto, reiniciar). Executado na hora quando a
+    plataforma alcança o ACS; senão, fica pendente até o coletor remoto buscar."""
+    __tablename__ = "acs_tarefas"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    provedor_id: Mapped[int] = _provedor()
+    onu_id: Mapped[int] = mapped_column(ForeignKey("onus.id", ondelete="CASCADE"), index=True)
+    tipo: Mapped[str] = mapped_column(String(12))
+    estado: Mapped[str] = mapped_column(String(10), default="pendente", server_default="pendente")
+    pedida_por: Mapped[str] = mapped_column(String(30))
+    pedida_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    concluida_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resultado: Mapped[str | None] = mapped_column(String(300))
+
+    __table_args__ = (
+        CheckConstraint("tipo IN ('reiniciar')", name="ck_acs_tarefas_tipo"),
+        CheckConstraint("estado IN ('pendente','feita','falhou')", name="ck_acs_tarefas_estado"),
+    )

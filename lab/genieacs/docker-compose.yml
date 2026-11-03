@@ -1,0 +1,27 @@
+# Laboratório TR-069: GenieACS de verdade e o MongoDB dele. O "roteador" é o lab/genieacs/validar.py,
+# que fala CWMP (Inform) com o GenieACS como um roteador faria.
+#   docker compose -f lab/genieacs/docker-compose.yml up -d
+#   python lab/genieacs/validar.py              (a partir de backend/)
+#   docker compose -f lab/genieacs/docker-compose.yml down -v
+# Tudo só em 127.0.0.1; o segredo abaixo é só de laboratório.
+name: provnoc-genieacs
+
+services:
+  mongo:
+    image: mongo:6.0
+    restart: unless-stopped
+
+  genieacs:
+    image: drumsergio/genieacs:latest
+    restart: unless-stopped
+    depends_on: [mongo]
+    environment:
+      GENIEACS_MONGODB_CONNECTION_URL: mongodb://mongo/genieacs
+      GENIEACS_UI_JWT_SECRET: segredo-do-laboratorio-provnoc
+      GENIEACS_CWMP_ACCESS_LOG_FILE: /dev/stdout
+      GENIEACS_NBI_ACCESS_LOG_FILE: /dev/stdout
+      GENIEACS_DEBUG_FILE: /dev/null
+    ports:
+      - "127.0.0.1:7547:7547"   # CWMP: os roteadores falam aqui
+      - "127.0.0.1:7557:7557"   # NBI: a API que o ProvNOC lê
+      - "127.0.0.1:3000:3000"   # interface web do GenieACS

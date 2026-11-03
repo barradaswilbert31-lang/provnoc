@@ -1,7 +1,7 @@
 from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Engine
 
-from . import acesso
+from . import acesso, acs
 from .correlation import alcancaveis, isolados
 from .incidents import sync_incidents, vincular_alertas
 from .provedores import principal
@@ -82,7 +82,7 @@ def streaks(engine: Engine, provedor: int | None = None) -> dict[str, int]:
 
 def run_cycle(engine: Engine, observacoes: dict[str, bool] | None = None,
               amostras: dict[str, dict] | None = None, provedor: int | str | None = None,
-              onus_remotas: dict | None = None) -> list[str]:
+              onus_remotas: dict | None = None, acs_remoto: dict | None = None) -> list[str]:
     """Um ciclo de coleta: grava as medições, atualiza o estado, gera alertas e sincroniza incidentes.
 
     observacoes: nome -> True se respondeu. Sem ela, usa a falha simulada (sim_fault).
@@ -92,7 +92,7 @@ def run_cycle(engine: Engine, observacoes: dict[str, bool] | None = None,
     """
     resumo: list[str] = []
     for p in provedores_do_ciclo(engine, provedor):
-        resumo += _ciclo(engine, p, observacoes, amostras or {}, onus_remotas)
+        resumo += _ciclo(engine, p, observacoes, amostras or {}, onus_remotas, acs_remoto)
     return resumo
 
 
@@ -102,7 +102,7 @@ def run_cycle_todos(engine: Engine) -> list[str]:
 
 
 def _ciclo(engine: Engine, provedor: int, observacoes: dict[str, bool] | None, amostras: dict[str, dict],
-           onus_remotas: dict | None = None) -> list[str]:
+           onus_remotas: dict | None = None, acs_remoto: dict | None = None) -> list[str]:
     mudancas: list[str] = []
     medicoes: list[dict] = []
     alertas: list[dict] = []
@@ -117,6 +117,8 @@ def _ciclo(engine: Engine, provedor: int, observacoes: dict[str, bool] | None, a
         resumo_onus, pelas_onus = acesso.coletar(conn, provedor, load_rede(engine, provedor), obs,
                                                  remotas=onus_remotas)
         mudancas += resumo_onus
+        # roteadores dos clientes (TR-069): não mudam o estado da rede, só a ficha do cliente
+        mudancas += acs.coletar(conn, provedor, acs_remoto)
         for r in linhas:
             ok = obs[r.name] and r.name not in pelas_onus
             a = amostras.get(r.name, {})
