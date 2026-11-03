@@ -6,7 +6,7 @@ Plataforma web de monitoramento, topologia e chamados para provedores de interne
 
 ## Links
 - Protótipo no Figma: https://www.figma.com/design/bdWdVrkdfeRlxgaIA9QNUj/Plataforma-NOC-para-Provedores---Prot%C3%B3tipo?node-id=0-1&t=hPGgmwlHQbTNNEcP-1
-- Documento técnico (v5.5): [PDF](docs/ProvNOC-Documento-Tecnico-Completo.pdf) · [Word](docs/ProvNOC-Documento-Tecnico-Completo.docx)
+- Documento técnico (v5.6): [PDF](docs/ProvNOC-Documento-Tecnico-Completo.pdf) · [Word](docs/ProvNOC-Documento-Tecnico-Completo.docx)
 - Plano do piloto num provedor real: [docs/piloto/plano-do-piloto.md](docs/piloto/plano-do-piloto.md)
 - Relatório do piloto de laboratório (P1 a P6, 24 h simuladas): [PDF](docs/piloto/relatorio-piloto-laboratorio.pdf) · [texto](docs/piloto/relatorio-piloto-laboratorio.md)
 - Monitoramento de clientes, cadastro e atendimento (plano v2 e o que foi feito): [PDF](docs/plano-clientes/plano-de-evolucao.pdf) · [texto](docs/plano-clientes/plano-de-evolucao.md)
