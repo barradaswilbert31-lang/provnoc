@@ -2588,8 +2588,10 @@ function mapaRede(topo, info) {
         usados.add(chave);
         let img = tiles.get(chave);
         if (!img) {
+          // o OpenStreetMap recusa pedidos sem a origem (Referer); a página não manda Referer por
+          // padrão, então só as imagens do mapa informam a origem (o endereço do ProvNOC, sem caminho)
           img = h("img", { src: "https://tile.openstreetmap.org/" + chave + ".png", alt: "", draggable: "false",
-                           width: String(TILE), height: String(TILE) });
+                           referrerpolicy: "origin", width: String(TILE), height: String(TILE) });
           img.addEventListener("error", () => img.classList.add("falhou"));
           tiles.set(chave, img);
           fundo.append(img);
