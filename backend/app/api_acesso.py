@@ -34,8 +34,8 @@ def _erro(e: Exception):
 @router.get("/clientes")
 def listar_clientes(q: str | None = Query(None, max_length=60), situacao: str | None = None,
                     cor: str | None = None, ponto: str | None = Query(None, max_length=100),
-                    user: Usuario = Depends(usuario_atual)):
-    return clientes.listar(engine, user.provedor_id, q, situacao, cor, ponto)
+                    limite: int = Query(clientes.MAX_LISTA, ge=1, le=5000), user: Usuario = Depends(usuario_atual)):
+    return clientes.listar(engine, user.provedor_id, q, situacao, cor, ponto, limite)
 
 
 @router.get("/clientes/pontos")
