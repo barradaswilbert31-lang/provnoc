@@ -36,6 +36,42 @@ def rede() -> list[tuple[str, str, str | None]]:
     return nos
 
 
+# POP no centro de Belém (PA), OLT-A ao norte e OLT-B a leste, tudo em terra; posições ilustrativas
+CENTRO = (-1.4365, -48.4705)
+
+
+def posicoes() -> dict[str, tuple[float, float]]:
+    """Posições ilustrativas: cada OLT abre as portas PON em leque e as CTOs ficam na ponta de cada
+    porta (0,01 grau é cerca de 1,1 km)."""
+    import math
+    la, lo = CENTRO
+    pos = {"Borda-FTTH": (la + 0.006, lo - 0.010), "POP-Centro": (la, lo)}
+    for olt, (ola, olo, rumo) in {"A": (la + 0.018, lo - 0.004, 90), "B": (la - 0.004, lo + 0.020, 0)}.items():
+        pos[f"OLT-{olt}"] = (ola, olo)
+        for p in range(1, 5):
+            ang = math.radians(rumo + (p - 2.5) * 30)
+            pla, plo = ola + 0.012 * math.sin(ang), olo + 0.012 * math.cos(ang)
+            pos[f"PON-{olt}{p}"] = (pla, plo)
+            for c in (1, 2):
+                a2 = ang + math.radians(-16 if c == 1 else 16)
+                pos[f"CTO-{olt}{p}-{c}"] = (pla + 0.007 * math.sin(a2), plo + 0.007 * math.cos(a2))
+    return {k: (round(v[0], 6), round(v[1], 6)) for k, v in pos.items()}
+
+
+def posicionar(engine: Engine, slug: str | None = None, forcar: bool = False) -> int:
+    """Põe a rede de exemplo no mapa. Sem forcar, só os equipamentos que ainda não têm posição."""
+    p = provedores.por_slug(engine, slug or SLUG)
+    if p is None:
+        raise ValueError(f"O provedor {slug or SLUG} não existe")
+    n = 0
+    with engine.begin() as conn:
+        for nome, (la, lo) in posicoes().items():
+            n += conn.execute(text("UPDATE devices SET latitude = :la, longitude = :lo WHERE provedor_id = :p "
+                                   "AND name = :n" + ("" if forcar else " AND latitude IS NULL")),
+                              {"la": la, "lo": lo, "p": p.id, "n": nome}).rowcount
+    return n
+
+
 def criar(engine: Engine, onus_por_cto: int = 15, slug: str | None = None, nome: str | None = None,
           usuarios: list | None = None) -> dict:
     """Cria o provedor de demonstração. Devolve as senhas geradas (mostradas uma vez só)."""
@@ -80,6 +116,7 @@ def criar(engine: Engine, onus_por_cto: int = 15, slug: str | None = None, nome:
     from .clientes import recontar
     from .cycle import run_cycle
     recontar(engine, pid, "demonstracao")
+    posicionar(engine, slug)
     run_cycle(engine, provedor=pid)          # primeira leitura das ONUs pelo simulador
     return {"provedor": pid, "clientes": n, "senhas": senhas}
 

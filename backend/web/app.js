@@ -60,7 +60,10 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 
 function svg(tag, attrs = {}, ...filhos) {
   const el = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, String(v));
+  }
   for (const f of filhos.flat()) {
     if (f == null || f === false) continue;
     el.append(f instanceof Node ? f : document.createTextNode(String(f)));
@@ -106,6 +109,7 @@ const ICONES = {
   chave: ["M7.5 12a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z", "M10 13l9-9", "M15 8l3 3", "M17.5 5.5l2 2"],
   sino: ["M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9", "M13.7 21a2 2 0 0 1-3.4 0"],
   enviar: ["M22 2 11 13", "M22 2l-7 20-4-9-9-4 20-7z"],
+  mapa: ["M1 6v16l7-4 8 4 7-4V2l-7 4-8-4-7 4z", "M8 2v16", "M16 6v16"],
   casa: ["M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"],
   fone: ["M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"],
 };
@@ -202,7 +206,7 @@ const SEM_ATUALIZACAO = ["usuarios", "importar", "conta", "manutencoes", "client
 const daPlataforma = () => Boolean(state.user && state.user.provedor && state.user.provedor.plataforma);
 
 function shell(titulo, subtitulo, acoes, conteudo, ativo) {
-  const operacao = [["dashboard", "Dashboard", "painel"], ["topologia", "Topologia", "rede"],
+  const operacao = [["dashboard", "Dashboard", "painel"], ["topologia", "Topologia", "rede"], ["mapa", "Mapa da rede", "mapa"],
                     ["incidentes", "Incidentes", "alerta"], ["clientes", "Clientes", "casa"],
                     ["atendimentos", state.user.role === "tecnico" ? "Fila de campo" : "Atendimentos", "fone"],
                     ["manutencoes", "Manutenções", "relogio"]];
@@ -433,26 +437,167 @@ async function telaDashboard() {
 const IF_ROTULO = { 2: "interface caída", 3: "interface em teste", 5: "interface dormente",
                     6: "interface ausente", 7: "camada inferior caída" };
 
-function noArvore(n, filhos) {
-  const kids = filhos[n.name] || [];
-  const suspeito = n.status === "up" && n.fail_streak > 0;
-  const cor = n.role === "causa_raiz" ? "bad" : n.role === "suprimido" ? "warn" : suspeito ? "susp" : "ok";
-  const caixa = h("div", { class: "node " + cor },
-    h("strong", {}, h("a", { href: ligacao(n.name), title: "Ver detalhes de " + n.name }, n.name)),
-    h("span", { class: "muted" }, TIPOS[n.type] || n.type),
-    h("span", {}, n.clients_total + " clientes"),
-    n.rtt_ms != null ? h("span", { class: "muted" }, "SNMP " + n.rtt_ms.toFixed(1) + " ms") : null,
-    n.if_status != null && n.if_status !== 1
-      ? h("em", { class: "warn" }, IF_ROTULO[n.if_status] || "interface " + n.if_status) : null,
-    n.role ? h("em", {}, n.role === "causa_raiz" ? "causa raiz" : "suprimido") : null,
-    suspeito ? h("em", {}, "falha " + n.fail_streak + "/" + n.down_after) : null,
-    n.manutencao ? h("em", { class: "manut" }, "em manutenção") : null,
-    n.reserva ? h("span", { class: "muted", title: "Pai reserva: o caminho alternativo" }, "reserva: " + n.reserva) : null,
-    n.orfao ? h("em", { class: "orfao", title: "Sem pai cadastrado, e não é a raiz da rede: confira a topologia" }, "sem pai (órfão)") : null);
-  if (!kids.length) return caixa;
-  const folhas = kids.every(k => !(filhos[k.name] || []).length);
-  return h("div", { class: "branch" }, caixa,
-    h("div", { class: "kids" + (folhas ? " leaf-row" : "") }, kids.map(k => noArvore(k, filhos))));
+// ---------- diagrama da topologia ----------
+// Árvore da esquerda para a direita: cada nível é uma coluna, as folhas ficam em linhas e o
+// pai fica na altura média dos filhos. Zoom e arrastar mexem no viewBox (fica em state.topoVista).
+const NO_L = 172, NO_A = 48, COLUNA = 236, LINHA = 60, MARGEM = 24;
+
+function corDoNo(n) {
+  if (n.role === "causa_raiz") return "bad";
+  if (n.role === "suprimido") return "warn";
+  if (n.status === "up" && n.fail_streak > 0) return "susp";
+  if (n.status === "unknown") return "mute";
+  return "ok";
+}
+
+function layoutTopologia(topo, recolhidos) {
+  const filhos = {};
+  topo.forEach(n => { (filhos[n.parent ?? ""] ||= []).push(n); });
+  Object.values(filhos).forEach(l => l.sort((a, b) => a.name.localeCompare(b.name, "pt-BR", { numeric: true })));
+  const pos = {};
+  let linha = 0, profMax = 0;
+  const colocar = (n, prof) => {
+    profMax = Math.max(profMax, prof);
+    const kids = recolhidos.has(n.name) ? [] : (filhos[n.name] || []);
+    if (!kids.length) { pos[n.name] = { x: prof * COLUNA, y: linha++ * LINHA, n }; return; }
+    kids.forEach(k => colocar(k, prof + 1));
+    const ys = kids.map(k => pos[k.name].y);
+    pos[n.name] = { x: prof * COLUNA, y: (Math.min(...ys) + Math.max(...ys)) / 2, n };
+  };
+  (filhos[""] || []).forEach(r => { colocar(r, 0); linha += 0.4; });   // árvores soltas (órfãos) ficam abaixo
+  const contar = nome => (filhos[nome] || []).reduce((s, k) => s + 1 + contar(k.name), 0);
+  return { pos, filhos, contar, largura: profMax * COLUNA + NO_L + MARGEM * 2 + 24,
+           altura: Math.max(1, linha) * LINHA - (LINHA - NO_A) + MARGEM * 2 };
+}
+
+function noDoDiagrama(p, info) {
+  const n = p.n, cor = corDoNo(n);
+  const onus = info.onus[n.name];
+  const marcas = [];
+  if (n.role === "causa_raiz") marcas.push(["causa raiz", "bad"]);
+  else if (n.role === "suprimido") marcas.push(["suprimido", "warn"]);
+  else if (n.status === "up" && n.fail_streak > 0) marcas.push(["falha " + n.fail_streak + "/" + n.down_after, "susp"]);
+  if (n.if_status != null && n.if_status !== 1) marcas.push([IF_ROTULO[n.if_status] || "interface " + n.if_status, "warn"]);
+  if (n.manutencao) marcas.push(["manutenção", "info"]);
+  if (n.orfao) marcas.push(["sem pai", "warn"]);
+  if (onus && onus.offline && n.status !== "down") marcas.push([onus.offline + " ONU fora", "bad"]);
+  const nome = n.name.length > 20 ? n.name.slice(0, 19) + "…" : n.name;
+  const sub = (TIPOS[n.type] || n.type) + " · " + n.clients_total + " cl."
+    + (n.rtt_ms != null ? " · " + n.rtt_ms.toFixed(0) + " ms" : "");
+  const dica = [n.name + " (" + (TIPOS[n.type] || n.type) + ")", "Estado: " + (ESTADO_EQ[n.status] || n.status),
+    n.clients_total + " clientes no ramo", onus ? onus.online + " ONUs online, " + onus.offline + " offline" : null,
+    n.reserva ? "Pai reserva: " + n.reserva : null, ...marcas.map(m => m[0])].filter(Boolean).join("\n");
+  const g = svg("a", { href: ligacao(n.name), class: "no-topo " + cor + (info.destaque === n.name ? " destaque" : ""),
+                       "aria-label": dica.replace(/\n/g, ". "), transform: "translate(" + (p.x + MARGEM) + " " + (p.y + MARGEM) + ")" },
+    svg("title", {}, dica),
+    svg("rect", { width: NO_L, height: NO_A, rx: 9, class: "nd" }),
+    svg("rect", { width: 5, height: NO_A - 12, x: 0, y: 6, rx: 2, class: "faixa-estado" }),
+    svg("text", { x: 14, y: 20, class: "nd-nome" }, nome),
+    svg("text", { x: 14, y: 37, class: "nd-sub" }, sub));
+  if (marcas.length) {
+    const [texto, c] = marcas[0];
+    const larg = texto.length * 6.1 + 12;
+    g.append(svg("rect", { x: NO_L - larg - 6, y: -9, width: larg, height: 17, rx: 8.5, class: "nd-marca " + c }),
+      svg("text", { x: NO_L - larg / 2 - 6, y: 3.5, "text-anchor": "middle", class: "nd-marca-tx " + c }, texto));
+  }
+  return g;
+}
+
+function diagramaTopologia(topo, info) {
+  const recolhidos = state.recolhidos ||= new Set();
+  const L = layoutTopologia(topo, recolhidos);
+  const linhas = [], nos = [], botoes = [];
+  const meio = p => [p.x + MARGEM, p.y + MARGEM + NO_A / 2];
+  for (const p of Object.values(L.pos)) {
+    const pai = p.n.parent && L.pos[p.n.parent];
+    if (pai) {
+      const [x1, y1] = [pai.x + MARGEM + NO_L, pai.y + MARGEM + NO_A / 2], [x2, y2] = meio(p);
+      const c = (x1 + x2) / 2;
+      linhas.push(svg("path", { d: `M${x1} ${y1} C${c} ${y1} ${c} ${y2} ${x2} ${y2}`,
+        class: "lig " + (p.n.status === "down" ? "fora" : "") }));
+    }
+    const reserva = p.n.reserva && L.pos[p.n.reserva];
+    if (reserva) {
+      const [x1, y1] = [reserva.x + MARGEM + NO_L, reserva.y + MARGEM + NO_A / 2], [x2, y2] = meio(p);
+      linhas.push(svg("path", { d: `M${x1} ${y1} C${x1 + 60} ${y1} ${x2 - 60} ${y2} ${x2} ${y2 + 8}`, class: "lig reserva" },
+        svg("title", {}, "Pai reserva de " + p.n.name + ": " + p.n.reserva)));
+    }
+    nos.push(noDoDiagrama(p, info));
+    const total = L.contar(p.n.name);
+    if (total) {
+      const fechado = recolhidos.has(p.n.name);
+      const [bx, by] = [p.x + MARGEM + NO_L, p.y + MARGEM + NO_A / 2];
+      botoes.push(svg("g", { class: "recolher", role: "button", tabindex: "0",
+          "aria-label": (fechado ? "Mostrar os " + total + " equipamentos abaixo de " : "Recolher o ramo de ") + p.n.name,
+          onclick: () => alternarRamo(p.n.name), onkeydown: ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); alternarRamo(p.n.name); } } },
+        svg("title", {}, fechado ? "Mostrar " + total + " abaixo" : "Recolher o ramo"),
+        svg("circle", { cx: bx, cy: by, r: fechado ? 12 : 8 }),
+        svg("text", { x: bx, y: by + 4, "text-anchor": "middle" }, fechado ? "+" + total : "−")));
+    }
+  }
+  const largura = L.largura, altura = L.altura;
+  const v = state.topoVista && state.topoVista.chave === largura + "x" + altura ? state.topoVista
+    : (state.topoVista = { chave: largura + "x" + altura, x: 0, y: 0, w: largura, h: altura });
+  const tela = svg("svg", { class: "topo-svg", viewBox: [v.x, v.y, v.w, v.h].join(" "), preserveAspectRatio: "xMidYMin meet",
+                            role: "group", "aria-label": "Diagrama da topologia: " + topo.length + " equipamentos" },
+    svg("g", {}, linhas), svg("g", {}, nos), svg("g", {}, botoes));
+  ligarZoom(tela, { largura, altura });
+  const zoom = f => () => { const t = tela, vv = state.topoVista;
+    const cx = vv.x + vv.w / 2, cy = vv.y + vv.h / 2;
+    vv.w = Math.min(largura * 1.5, Math.max(200, vv.w * f)); vv.h = Math.min(altura * 1.5, Math.max(120, vv.h * f));
+    vv.x = cx - vv.w / 2; vv.y = cy - vv.h / 2; t.setAttribute("viewBox", [vv.x, vv.y, vv.w, vv.h].join(" ")); };
+  const ajustar = () => { Object.assign(state.topoVista, { x: 0, y: 0, w: largura, h: altura });
+    tela.setAttribute("viewBox", [0, 0, largura, altura].join(" ")); };
+  return h("div", { class: "topo-tela" }, tela,
+    h("div", { class: "topo-zoom", role: "group", "aria-label": "Zoom do diagrama" },
+      h("button", { type: "button", class: "btn icone", "aria-label": "Aproximar", title: "Aproximar", onclick: zoom(0.8) }, icone("mais")),
+      h("button", { type: "button", class: "btn icone", "aria-label": "Afastar", title: "Afastar", onclick: zoom(1.25) }, h("span", { "aria-hidden": "true" }, "−")),
+      h("button", { type: "button", class: "btn icone", "aria-label": "Ajustar à tela", title: "Ajustar à tela", onclick: ajustar }, icone("restaurar"))),
+    h("p", { class: "topo-dica" }, "Arraste para mover · Ctrl + roda do mouse para zoom · clique no nome para os detalhes"));
+}
+
+function alternarRamo(nome) {
+  const r = state.recolhidos ||= new Set();
+  r.has(nome) ? r.delete(nome) : r.add(nome);
+  state.topoVista = null;
+  desenhar(true);
+}
+
+// arrastar para mover; Ctrl + roda para zoom em volta do ponteiro
+function ligarZoom(tela, limites) {
+  let inicio = null, moveu = false;
+  const escala = () => { const v = state.topoVista, r = tela.getBoundingClientRect();
+    return Math.max(v.w / Math.max(1, r.width), v.h / Math.max(1, r.height)); };
+  const aplicar = () => { const v = state.topoVista; tela.setAttribute("viewBox", [v.x, v.y, v.w, v.h].join(" ")); };
+  tela.addEventListener("pointerdown", ev => {
+    if (ev.button !== 0 || ev.target.closest(".recolher")) return;
+    inicio = { x: ev.clientX, y: ev.clientY, vx: state.topoVista.x, vy: state.topoVista.y, k: escala() };
+    moveu = false;
+  });
+  tela.addEventListener("pointermove", ev => {
+    if (!inicio) return;
+    const dx = ev.clientX - inicio.x, dy = ev.clientY - inicio.y;
+    if (!moveu && Math.hypot(dx, dy) < 4) return;
+    if (!moveu) { moveu = true; state.arrastando = true; tela.setPointerCapture(ev.pointerId); tela.classList.add("arrastando"); }
+    state.topoVista.x = inicio.vx - dx * inicio.k;
+    state.topoVista.y = inicio.vy - dy * inicio.k;
+    aplicar();
+  });
+  const soltar = () => { inicio = null; state.arrastando = false; tela.classList.remove("arrastando"); };
+  tela.addEventListener("pointerup", soltar);
+  tela.addEventListener("pointercancel", soltar);
+  // depois de arrastar, o clique que vem junto não abre o equipamento
+  tela.addEventListener("click", ev => { if (moveu) { ev.preventDefault(); ev.stopPropagation(); moveu = false; } }, true);
+  tela.addEventListener("wheel", ev => {
+    if (!ev.ctrlKey) return;
+    ev.preventDefault();
+    const v = state.topoVista, r = tela.getBoundingClientRect(), k = escala();
+    const px = v.x + (ev.clientX - r.left) * k, py = v.y + (ev.clientY - r.top) * k;
+    const f = ev.deltaY > 0 ? 1.15 : 1 / 1.15;
+    const w = Math.min(limites.largura * 1.5, Math.max(200, v.w * f)), hh = Math.min(limites.altura * 1.5, Math.max(120, v.h * f));
+    v.x = px - (px - v.x) * (w / v.w); v.y = py - (py - v.y) * (hh / v.h); v.w = w; v.h = hh;
+    aplicar();
+  }, { passive: false });
 }
 
 async function simular(caminho, descricao) {
@@ -466,11 +611,11 @@ async function simular(caminho, descricao) {
 }
 
 async function telaTopologia() {
-  const topo = await api("/topology");
-  const filhos = {};
-  topo.forEach(n => { (filhos[n.parent ?? ""] ||= []).push(n); });
-  const nomes = topo.map(n => n.name).sort();
+  const [topo, acessoRes] = await Promise.all([api("/topology"), api("/acesso/resumo").catch(() => null)]);
+  const nomes = topo.map(n => n.name).sort((a, b) => a.localeCompare(b, "pt-BR", { numeric: true }));
   if (!nomes.includes(state.alvo)) state.alvo = nomes[0];
+  const onus = {};
+  if (acessoRes) for (const p of [...acessoRes.portas, ...acessoRes.ctos]) onus[p.ponto] = p;
   const acoes = [];
   if (state.user.role === "noc") {
     const alvo = () => encodeURIComponent(state.alvo);
@@ -490,7 +635,46 @@ async function telaTopologia() {
   const subtitulo = algum ? "Há equipamentos fora do ar"
     : confirmando ? "Falha em confirmação: avance os ciclos de coleta"
     : "Operação normal: todos os equipamentos online";
-  const raizes = filhos[""] || [];
+  const pais = new Set(topo.map(n => n.parent).filter(Boolean));
+  const folhasDe = nome => topo.filter(n => n.parent === nome).every(k => !pais.has(k.name));
+  const localizar = h("form", { class: "topo-busca", role: "search", onsubmit: ev => {
+      ev.preventDefault();
+      const nome = ev.target.querySelector("#topo-busca").value.trim();
+      const achado = topo.find(n => n.name.toLowerCase() === nome.toLowerCase())
+        || topo.find(n => n.name.toLowerCase().includes(nome.toLowerCase()));
+      if (!nome || !achado) { toast("Nenhum equipamento com esse nome."); return; }
+      // abre os ramos acima dele e centraliza
+      const porNome = Object.fromEntries(topo.map(n => [n.name, n]));
+      for (let p = achado.parent; p; p = porNome[p] && porNome[p].parent) (state.recolhidos ||= new Set()).delete(p);
+      state.destaque = achado.name;
+      state.topoVista = null;
+      state.centralizar = achado.name;
+      desenhar(true);
+    } },
+    h("input", { id: "topo-busca", list: "topo-nomes", placeholder: "Localizar equipamento", "aria-label": "Localizar equipamento",
+                 value: state.destaque || "" }),
+    h("datalist", { id: "topo-nomes" }, nomes.map(n => h("option", { value: n }))),
+    h("button", { class: "btn", type: "submit" }, icone("buscar"), "Localizar"));
+  const ramos = h("div", { class: "chips" },
+    botao("Recolher as CTOs", () => {
+      state.recolhidos = new Set(topo.filter(n => pais.has(n.name) && folhasDe(n.name)).map(n => n.name));
+      state.topoVista = null; desenhar(true);
+    }, "ghost", "camadas"),
+    botao("Expandir tudo", () => { state.recolhidos = new Set(); state.topoVista = null; desenhar(true); }, "ghost", "rede"));
+  const diagrama = topo.length ? diagramaTopologia(topo, { onus, destaque: state.destaque }) : null;
+  if (diagrama && state.centralizar) {
+    const alvoNo = state.centralizar;
+    state.centralizar = null;
+    requestAnimationFrame(() => {
+      const el = [...diagrama.querySelectorAll(".no-topo")].find(a => a.getAttribute("href") === ligacao(alvoNo));
+      if (!el) return;
+      const m = /translate\(([-\d.]+) ([-\d.]+)\)/.exec(el.getAttribute("transform"));
+      const v = state.topoVista, w = Math.min(v.w, 900), hh = v.h * (w / v.w);
+      Object.assign(v, { x: Number(m[1]) + NO_L / 2 - w / 2, y: Number(m[2]) + NO_A / 2 - hh / 2, w, h: hh });
+      diagrama.querySelector("svg").setAttribute("viewBox", [v.x, v.y, v.w, v.h].join(" "));
+      el.focus();
+    });
+  }
   return shell("Topologia da rede", subtitulo, acoes, [
       h("div", { class: "card topo-card" },
         h("div", { class: "card-cab" },
@@ -498,11 +682,12 @@ async function telaTopologia() {
             h("span", {}, h("i", { class: "ponto ok" }), "Online"),
             h("span", {}, h("i", { class: "ponto susp" }), "Falha em confirmação (n/3)"),
             h("span", {}, h("i", { class: "ponto bad" }), "Fora do ar (causa raiz)"),
-            h("span", {}, h("i", { class: "ponto warn" }), "Suprimido (pai fora do ar)")),
-          h("span", { class: "muted" }, topo.length + " equipamentos · clique no nome para ver detalhes")),
-        h("div", { class: "secao" }, raizes.length ? raizes.map(n => noArvore(n, filhos))
-          : vazio("rede", "Nenhum equipamento cadastrado",
-            "Cadastre a rede em Importar topologia (CSV ou Zabbix) para vê-la aqui."))),
+            h("span", {}, h("i", { class: "ponto warn" }), "Suprimido (pai fora do ar)"),
+            h("span", {}, h("i", { class: "traco-reserva" }), "Pai reserva")),
+          h("span", { class: "muted" }, topo.length + " equipamentos")),
+        h("div", { class: "topo-barra" }, localizar, ramos),
+        diagrama || vazio("rede", "Nenhum equipamento cadastrado",
+          "Cadastre a rede em Importar topologia (CSV ou Zabbix) para vê-la aqui.")),
     ], "topologia");
 }
 
@@ -2344,6 +2529,222 @@ async function telaPiloto() {
     ], "piloto");
 }
 
+// ---------- mapa da rede ----------
+// Mapa próprio, sem biblioteca: imagens (tiles) do OpenStreetMap em Web Mercator e, por cima, um
+// SVG com as ligações e os equipamentos. Sem internet, o mapa fica sem fundo, mas funciona.
+const TILE = 256, Z_MIN = 3, Z_MAX = 19;
+const RAIO = { router: 10, pop: 10, olt: 9, switch: 8, radio: 8, pon: 7, cto: 6 };
+
+const mundoX = (lon, z) => (lon + 180) / 360 * TILE * 2 ** z;
+const mundoY = (lat, z) => {
+  const s = Math.sin(lat * Math.PI / 180);
+  return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * TILE * 2 ** z;
+};
+const lonDe = (x, z) => x / (TILE * 2 ** z) * 360 - 180;
+const latDe = (y, z) => { const n = Math.PI - 2 * Math.PI * y / (TILE * 2 ** z); return 180 / Math.PI * Math.atan(Math.sinh(n)); };
+
+function enquadrar(pontos, largura, altura) {
+  if (!pontos.length) return { lat: -14.2, lon: -51.9, z: 4 };          // Brasil inteiro
+  const lats = pontos.map(p => p.latitude), lons = pontos.map(p => p.longitude);
+  const lat = (Math.min(...lats) + Math.max(...lats)) / 2, lon = (Math.min(...lons) + Math.max(...lons)) / 2;
+  let z = Z_MAX;
+  while (z > Z_MIN) {
+    const w = mundoX(Math.max(...lons), z) - mundoX(Math.min(...lons), z);
+    const hh = mundoY(Math.min(...lats), z) - mundoY(Math.max(...lats), z);
+    if (w <= largura - 80 && hh <= altura - 80) break;
+    z--;
+  }
+  return { lat, lon, z: Math.min(z, 16) };
+}
+
+function mapaRede(topo, info) {
+  const caixa = h("div", { class: "mapa-tela", tabindex: "0", "aria-label": "Mapa da rede. Use as setas para mover e + ou − para o zoom." });
+  const fundo = h("div", { class: "mapa-fundo", "aria-hidden": "true" });
+  const camada = svg("svg", { class: "mapa-svg" });
+  const credito = h("p", { class: "mapa-credito" }, "Mapa: © ",
+    h("a", { href: "https://www.openstreetmap.org/copyright", target: "_blank", rel: "noopener noreferrer" }, "colaboradores do OpenStreetMap"));
+  caixa.append(fundo, camada, credito);
+  const comPos = topo.filter(n => n.latitude != null);
+  const porNome = Object.fromEntries(topo.map(n => [n.name, n]));
+  const tiles = new Map();
+
+  const tamanho = () => [caixa.clientWidth || 800, caixa.clientHeight || 520];
+  const vista = () => {
+    if (!state.mapaVista) { const [w, hh] = tamanho(); state.mapaVista = enquadrar(comPos, w, hh); }
+    return state.mapaVista;
+  };
+  const tela = (lat, lon) => { const v = vista(), [w, hh] = tamanho();
+    return [mundoX(lon, v.z) - mundoX(v.lon, v.z) + w / 2, mundoY(lat, v.z) - mundoY(v.lat, v.z) + hh / 2]; };
+
+  function desenharFundo() {
+    const v = vista(), [w, hh] = tamanho();
+    const cx = mundoX(v.lon, v.z), cy = mundoY(v.lat, v.z), n = 2 ** v.z;
+    const x0 = Math.floor((cx - w / 2) / TILE), x1 = Math.floor((cx + w / 2) / TILE);
+    const y0 = Math.max(0, Math.floor((cy - hh / 2) / TILE)), y1 = Math.min(n - 1, Math.floor((cy + hh / 2) / TILE));
+    const usados = new Set();
+    for (let tx = x0; tx <= x1; tx++) {
+      for (let ty = y0; ty <= y1; ty++) {
+        const xx = ((tx % n) + n) % n, chave = v.z + "/" + xx + "/" + ty;
+        usados.add(chave);
+        let img = tiles.get(chave);
+        if (!img) {
+          img = h("img", { src: "https://tile.openstreetmap.org/" + chave + ".png", alt: "", draggable: "false",
+                           width: String(TILE), height: String(TILE) });
+          img.addEventListener("error", () => img.classList.add("falhou"));
+          tiles.set(chave, img);
+          fundo.append(img);
+        }
+        img.style.transform = "translate(" + Math.round(tx * TILE - cx + w / 2) + "px," + Math.round(ty * TILE - cy + hh / 2) + "px)";
+      }
+    }
+    for (const [k, img] of tiles) if (!usados.has(k)) { img.remove(); tiles.delete(k); }
+  }
+
+  function desenharRede() {
+    const v = vista(), linhas = [], marcas = [];
+    for (const n of comPos) {
+      const [x, y] = tela(n.latitude, n.longitude);
+      for (const [pai, tipo] of [[n.parent, ""], [n.reserva, " reserva"]]) {
+        const p = pai && porNome[pai];
+        if (!p || p.latitude == null) continue;
+        const [px, py] = tela(p.latitude, p.longitude);
+        linhas.push(svg("line", { x1: px, y1: py, x2: x, y2: y, class: "mapa-lig" + tipo + (n.status === "down" && !tipo ? " fora" : "") }));
+      }
+      const cor = corDoNo(n), r = RAIO[n.type] || 7;
+      const onus = info.onus[n.name];
+      const dica = n.name + " (" + (TIPOS[n.type] || n.type) + "): " + (ESTADO_EQ[n.status] || n.status) + ", "
+        + n.clients_total + " clientes" + (onus && onus.offline ? ", " + onus.offline + " ONUs fora do ar" : "");
+      const rotulo = v.z >= 15 || !["cto"].includes(n.type);
+      marcas.push(svg("a", { href: ligacao(n.name), class: "mapa-no " + cor + (n.type === "cto" ? " cto" : ""), "aria-label": dica },
+        svg("title", {}, dica),
+        cor === "bad" ? svg("circle", { cx: x, cy: y, r: r + 7, class: "mapa-pulso" }) : null,
+        svg("circle", { cx: x, cy: y, r, class: "mapa-ponto" }),
+        rotulo ? svg("text", { x: x + r + 5, y: y + 4, class: "mapa-rotulo" }, n.name
+          + (onus && onus.offline && n.status !== "down" ? " · " + onus.offline + " ONU fora" : "")) : null));
+    }
+    camada.replaceChildren(svg("g", {}, linhas), svg("g", {}, marcas));
+  }
+
+  const redesenhar = () => { desenharFundo(); desenharRede(); };
+  const mover = (dx, dy) => { const v = vista();
+    v.lon = lonDe(mundoX(v.lon, v.z) + dx, v.z);
+    v.lat = Math.max(-85, Math.min(85, latDe(mundoY(v.lat, v.z) + dy, v.z)));
+    redesenhar(); };
+  const zoom = (dz, px, py) => { const v = vista(), z = Math.max(Z_MIN, Math.min(Z_MAX, v.z + dz));
+    if (z === v.z) return;
+    const [w, hh] = tamanho();
+    // mantém parado o ponto sob o ponteiro (ou o centro)
+    const ox = (px ?? w / 2) - w / 2, oy = (py ?? hh / 2) - hh / 2;
+    const lon = lonDe(mundoX(v.lon, v.z) + ox, v.z), lat = latDe(mundoY(v.lat, v.z) + oy, v.z);
+    v.z = z;
+    v.lon = lonDe(mundoX(lon, z) - ox, z);
+    v.lat = latDe(mundoY(lat, z) - oy, z);
+    redesenhar(); };
+  caixa.mapa = { zoom, mover, redesenhar, enquadrar: () => { state.mapaVista = null; redesenhar(); },
+                 pontoEm: (px, py) => { const v = vista(), [w, hh] = tamanho();
+                   return [latDe(mundoY(v.lat, v.z) + py - hh / 2, v.z), lonDe(mundoX(v.lon, v.z) + px - w / 2, v.z)]; } };
+
+  let inicio = null, moveu = false;
+  caixa.addEventListener("pointerdown", ev => {
+    if (ev.button !== 0 || ev.target.closest(".mapa-zoom, .mapa-credito")) return;
+    inicio = { x: ev.clientX, y: ev.clientY }; moveu = false;
+  });
+  caixa.addEventListener("pointermove", ev => {
+    if (!inicio) return;
+    const dx = ev.clientX - inicio.x, dy = ev.clientY - inicio.y;
+    if (!moveu && Math.hypot(dx, dy) < 4) return;
+    if (!moveu) { moveu = true; state.arrastando = true; caixa.setPointerCapture(ev.pointerId); caixa.classList.add("arrastando"); }
+    inicio = { x: ev.clientX, y: ev.clientY };
+    mover(-dx, -dy);
+  });
+  const soltar = () => { inicio = null; state.arrastando = false; caixa.classList.remove("arrastando"); };
+  caixa.addEventListener("pointerup", soltar);
+  caixa.addEventListener("pointercancel", soltar);
+  caixa.addEventListener("click", ev => {
+    if (moveu) { ev.preventDefault(); ev.stopPropagation(); moveu = false; return; }
+    if (state.posicionando && !ev.target.closest("a, button")) {
+      const r = caixa.getBoundingClientRect();
+      ev.preventDefault();
+      info.aoPosicionar(...caixa.mapa.pontoEm(ev.clientX - r.left, ev.clientY - r.top));
+    }
+  }, true);
+  caixa.addEventListener("wheel", ev => {
+    ev.preventDefault();
+    const r = caixa.getBoundingClientRect();
+    zoom(ev.deltaY > 0 ? -1 : 1, ev.clientX - r.left, ev.clientY - r.top);
+  }, { passive: false });
+  caixa.addEventListener("dblclick", ev => { const r = caixa.getBoundingClientRect(); zoom(1, ev.clientX - r.left, ev.clientY - r.top); });
+  caixa.addEventListener("keydown", ev => {
+    const passo = 80, k = { ArrowLeft: [-passo, 0], ArrowRight: [passo, 0], ArrowUp: [0, -passo], ArrowDown: [0, passo] }[ev.key];
+    if (k) { ev.preventDefault(); mover(...k); }
+    else if (ev.key === "+" || ev.key === "=") zoom(1);
+    else if (ev.key === "-") zoom(-1);
+  });
+  caixa.append(h("div", { class: "mapa-zoom topo-zoom", role: "group", "aria-label": "Zoom do mapa" },
+    h("button", { type: "button", class: "btn icone", "aria-label": "Aproximar", title: "Aproximar", onclick: () => zoom(1) }, icone("mais")),
+    h("button", { type: "button", class: "btn icone", "aria-label": "Afastar", title: "Afastar", onclick: () => zoom(-1) }, h("span", { "aria-hidden": "true" }, "−")),
+    h("button", { type: "button", class: "btn icone", "aria-label": "Mostrar a rede inteira", title: "Mostrar a rede inteira",
+                  onclick: () => caixa.mapa.enquadrar() }, icone("restaurar"))));
+  // o tamanho só existe depois que a tela entra na página
+  requestAnimationFrame(redesenhar);
+  new ResizeObserver(() => redesenhar()).observe(caixa);
+  return caixa;
+}
+
+async function telaMapa() {
+  const [topo, acessoRes] = await Promise.all([api("/topology"), api("/acesso/resumo").catch(() => null)]);
+  const onus = {};
+  if (acessoRes) for (const p of [...acessoRes.portas, ...acessoRes.ctos]) onus[p.ponto] = p;
+  const pode = ["noc", "gestor"].includes(state.user.role);
+  const semPos = topo.filter(n => n.latitude == null);
+  const fora = topo.filter(n => n.status === "down");
+  const aoPosicionar = async (lat, lon) => {
+    const nome = state.posicionando;
+    try {
+      await api("/devices/" + encodeURIComponent(nome) + "/posicao", { method: "PUT",
+        json: { latitude: Number(lat.toFixed(6)), longitude: Number(lon.toFixed(6)) } });
+      toast(nome + " posicionado no mapa.", "ok");
+      state.posicionando = null;
+    } catch (e) { toast(e.message); }
+    desenhar(true);
+  };
+  const mapa = mapaRede(topo, { onus, aoPosicionar });
+  if (state.posicionando) mapa.classList.add("posicionando");
+  const nomes = topo.map(n => n.name).sort((a, b) => a.localeCompare(b, "pt-BR", { numeric: true }));
+  const posicionar = pode ? h("div", { class: "card" },
+    h("div", { class: "card-cab" }, h("h3", {}, icone("rede"), "Posicionar equipamento"),
+      semPos.length ? chip(semPos.length + " sem posição", "warn") : chip("Todos no mapa", "ok")),
+    h("p", { class: "muted" }, "Escolha o equipamento e clique no lugar dele no mapa. Serve também para corrigir uma posição."),
+    h("div", { class: "chips" },
+      h("select", { id: "mapa-equip", "aria-label": "Equipamento a posicionar" },
+        nomes.map(n => h("option", { value: n, selected: n === (state.posicionando || (semPos[0] && semPos[0].name)) },
+          n + (porSemPos(semPos, n) ? " (sem posição)" : "")))),
+      state.posicionando
+        ? botao("Cancelar", () => { state.posicionando = null; desenhar(true); }, "ghost", "fechar")
+        : botao("Clicar no mapa", () => { state.posicionando = document.querySelector("#mapa-equip").value; desenhar(true); }, "primary", "seta"),
+      state.posicionando ? h("span", { class: "chip info" }, "Clique no mapa onde fica " + state.posicionando) : null)) : null;
+  return shell("Mapa da rede", fora.length ? fora.length + " equipamento(s) fora do ar" : "Operação normal: todos os equipamentos online",
+    [], [
+      h("div", { class: "card topo-card" },
+        h("div", { class: "card-cab" },
+          h("div", { class: "legenda" },
+            h("span", {}, h("i", { class: "ponto ok" }), "Online"),
+            h("span", {}, h("i", { class: "ponto susp" }), "Falha em confirmação"),
+            h("span", {}, h("i", { class: "ponto bad" }), "Causa raiz"),
+            h("span", {}, h("i", { class: "ponto warn" }), "Suprimido"),
+            h("span", {}, h("i", { class: "traco-reserva" }), "Pai reserva")),
+          h("span", { class: "muted" }, (topo.length - semPos.length) + " de " + topo.length + " equipamentos no mapa")),
+        topo.length - semPos.length ? null : h("div", { class: "notice info" }, icone("info"), h("span", {},
+          "Nenhum equipamento tem posição ainda. " + (pode ? "Use \"Posicionar equipamento\", abaixo do mapa." : "O NOC ou o gestor posicionam os equipamentos."))),
+        mapa,
+        h("p", { class: "muted secao-curta" }, "As linhas ligam cada equipamento ao pai (caminho lógico, não o traçado da fibra). "
+          + "Arraste para mover, use a roda do mouse ou os botões para o zoom e clique num equipamento para ver os detalhes.")),
+      posicionar,
+    ], "mapa");
+}
+
+const porSemPos = (lista, nome) => lista.some(n => n.name === nome);
+
 // ---------- roteamento ----------
 function telaPorRota(nome, arg) {
   switch (nome) {
@@ -2355,6 +2756,7 @@ function telaPorRota(nome, arg) {
     case "importar": return ["noc", "gestor"].includes(state.user.role) ? telaImportar() : telaDashboard();
     case "equipamento": return telaEquipamento(arg);
     case "clientes": return telaClientes();
+    case "mapa": return telaMapa();
     case "piloto": return ["noc", "gestor"].includes(state.user.role) ? telaPiloto() : telaDashboard();
     case "cliente": return telaCliente(arg);
     case "atendimentos": return telaAtendimentos();
@@ -2390,6 +2792,8 @@ async function desenhar(silencioso = false) {
       if (nome !== "usuarios") { state.redefinir = null; state.remover2fa = null; }
       if (nome !== "conta") { state.config2fa = null; state.codigosRec = null; }   // segredo e códigos não ficam na memória
       if (nome !== "notificacoes") state.destino = null;
+      if (nome !== "topologia") state.destaque = null;
+      if (nome !== "mapa") state.posicionando = null;
       if (nome !== "importar") { state.erpTexto = state.erpColunas = state.erp = null; }   // o relatório não fica na memória
       if (nome !== "clientes") state.ciTexto = null;                                        // nem a lista de clientes
       if (nome !== "cliente") { state.fa = null; state.editarCliente = null; }
@@ -2413,7 +2817,7 @@ window.addEventListener("hashchange", () => desenhar());
 setInterval(() => {
   const digitando = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement && document.activeElement.tagName);
   const menuAberto = document.querySelector(".layout.aberto");
-  if (!state.user || document.hidden || digitando || menuAberto || state.tokenNovo || state.revogar || state.destino
+  if (!state.user || document.hidden || digitando || menuAberto || state.arrastando || state.posicionando || state.tokenNovo || state.revogar || state.destino
       || location.hash.startsWith("#/usuarios") || location.hash.startsWith("#/importar")
       || location.hash.startsWith("#/clientes") || location.hash.startsWith("#/atendimento/")
       || (location.hash.startsWith("#/cliente/") && (state.faAberto || state.editarCliente))) return;
