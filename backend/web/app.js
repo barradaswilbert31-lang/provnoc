@@ -205,7 +205,8 @@ const SEM_ATUALIZACAO = ["usuarios", "importar", "conta", "manutencoes", "client
 // backup e Zabbix do .env são da plataforma inteira: só o provedor que a hospeda vê
 const daPlataforma = () => Boolean(state.user && state.user.provedor && state.user.provedor.plataforma);
 
-function shell(titulo, subtitulo, acoes, conteudo, ativo) {
+// trilha: [["Incidentes", "#/incidentes"]] nas telas de detalhe, no lugar do botão "voltar"
+function shell(titulo, subtitulo, acoes, conteudo, ativo, trilha = null) {
   const operacao = [["dashboard", "Dashboard", "painel"], ["topologia", "Topologia", "rede"], ["mapa", "Mapa da rede", "mapa"],
                     ["incidentes", "Incidentes", "alerta"], ["clientes", "Clientes", "casa"],
                     ["atendimentos", state.user.role === "tecnico" ? "Fila de campo" : "Atendimentos", "fone"],
@@ -252,7 +253,10 @@ function shell(titulo, subtitulo, acoes, conteudo, ativo) {
           botao("Sair", sair, "ghost", "sair")))),
     h("main", { class: "main", id: "conteudo" },
       h("header", { class: "top" },
-        h("div", { class: "top-texto" }, h("h1", {}, titulo), subtitulo ? h("p", { class: "muted" }, subtitulo) : null,
+        h("div", { class: "top-texto" },
+          trilha ? h("nav", { class: "trilha", "aria-label": "Você está em" }, trilha.flatMap(([nome, href], i) =>
+            [i ? h("span", { "aria-hidden": "true" }, "/") : null, h("a", { href }, nome)]), h("span", { "aria-hidden": "true" }, "/")) : null,
+          h("h1", {}, titulo), subtitulo ? h("p", { class: "muted" }, subtitulo) : null,
           SEM_ATUALIZACAO.includes(ativo) ? null
             : h("span", { class: "ao-vivo" }, "Atualizado às " + new Date().toLocaleTimeString("pt-BR") + " · a cada 10 s")),
         h("div", { class: "actions" }, acoes)),
@@ -287,7 +291,8 @@ function etapaCodigo(desafio, nome) {
         if (/expirou/.test(e.message)) setTimeout(() => raiz.replaceChildren(telaLogin(e.message)), 1500);
       } finally { confirmar.disabled = false; confirmar.classList.remove("ocupado"); }
     } },
-    h("div", { class: "marca-movel" }, logo(), h("span", { class: "brand" }, "ProvNOC")),
+    h("div", { class: "marca-movel" }, logo(), h("span", {}, h("span", { class: "brand" }, "ProvNOC"),
+      h("span", { class: "brand-sub" }, "Console de operação de rede"))),
     h("div", {}, h("h1", {}, "Verificação em duas etapas"),
       h("p", { class: "muted" }, "Olá, " + nome + ". Digite o código de 6 dígitos que aparece agora no seu app autenticador.")),
     msg,
@@ -335,7 +340,8 @@ function telaLogin(erro = "") {
         senha.focus();
       } finally { entrar.disabled = false; entrar.classList.remove("ocupado"); }
     } },
-    h("div", { class: "marca-movel" }, logo(), h("span", { class: "brand" }, "ProvNOC")),
+    h("div", { class: "marca-movel" }, logo(), h("span", {}, h("span", { class: "brand" }, "ProvNOC"),
+      h("span", { class: "brand-sub" }, "Console de operação de rede"))),
     h("div", {}, h("h1", {}, "Entrar"),
       h("p", { class: "muted" }, "Use o usuário e a senha cadastrados pelo gestor.")),
     msg,
@@ -344,20 +350,10 @@ function telaLogin(erro = "") {
     entrar,
     h("p", { class: "dica-login" }, "Esqueceu a senha ou a conta foi bloqueada? Peça ao gestor para redefinir a senha."));
   form.addEventListener("submit", () => entrar.classList.add("ocupado"));
-  const ponto = (ic, titulo, texto) => h("li", {}, icone(ic), h("div", {}, h("strong", {}, titulo), h("span", {}, texto)));
+  // login de console: a marca e o formulário, sem página de apresentação
   return h("div", { class: "entrada" },
-    h("section", { class: "entrada-marca", "aria-label": "Sobre o ProvNOC" },
-      h("a", { class: "marca", href: "#/" }, logo(),
-        h("span", {}, h("span", { class: "brand" }, "ProvNOC"), h("span", { class: "brand-sub" }, "Gestão de rede para provedores"))),
-      h("div", {},
-        h("h2", {}, "Da falha ao chamado em um único fluxo."),
-        h("p", {}, "Monitoramento, topologia e chamados no mesmo lugar, para o NOC, o técnico de campo e o gestor."),
-        h("ul", { class: "entrada-lista" },
-          ponto("rede", "Causa raiz pela topologia", "Uma queda vira um chamado, não uma enxurrada de alertas dos equipamentos abaixo."),
-          ponto("pessoas", "Impacto em clientes", "Clientes afetados e prioridade calculados pelo ramo que caiu."),
-          ponto("pulso", "Coleta por ICMP e SNMP", "Na própria plataforma ou por um coletor dentro da rede do provedor."))),
-      h("p", { class: "entrada-rodape" }, "Acesso restrito. Tentativas de login são registradas.")),
-    h("div", { class: "entrada-form" }, form));
+    h("div", { class: "entrada-form" }, form,
+      h("p", { class: "entrada-rodape" }, "Acesso restrito. Tentativas de login são registradas.")));
 }
 
 function telaErro(msg) {
@@ -755,9 +751,7 @@ function painelAcoes(d) {
       if (a !== d.assigned_to) botoes.push(botao("Atribuir a " + a, () => alterarChamado(d.id, { assigned_to: a }), "ghost", "pessoas"));
     }
   }
-  return h("div", { class: "card" }, h("h3", {}, "Ações"),
-    botoes.length ? h("div", { class: "chips" }, botoes)
-      : h("p", { class: "muted" }, "Sem ações disponíveis para o seu perfil neste estado."));
+  return botoes;
 }
 
 async function telaIncidente(id) {
@@ -768,10 +762,8 @@ async function telaIncidente(id) {
     const vinculados = await cardAtendimentosDoIncidente(d);
     return shell(d.code + " · " + d.root.name,
       d.merged_into ? "Unido ao " + d.merged_into : "Aberto em " + quando(d.opened_at),
-      [h("a", { class: "btn", href: "#/incidentes" }, icone("voltar"), "Incidentes")], [
-        h("div", { class: "chips" }, statusChip(d.status), prioridadeChip(d.priority),
-          chip(d.clients + " clientes afetados", d.clients && ATIVOS.includes(d.status) ? "bad" : "mute"),
-          chip("Atribuído a " + d.assigned_to, "info"), oscilacaoChip(d.reaberturas, d.oscilando),
+      painelAcoes(d), [
+        h("div", { class: "chips" }, statusChip(d.status), prioridadeChip(d.priority), oscilacaoChip(d.reaberturas, d.oscilando),
           d.tipo === "interface" ? chip("Interface caída, equipamento no ar", "warn") : null),
         d.tipo === "interface" && ATIVOS.includes(d.status) ? h("div", { class: "notice warn" }, icone("alerta"), h("span", {},
           d.root.name + " responde ao ICMP ou ao SNMP, mas a interface monitorada está fora do ar. Os clientes atrás dela "
@@ -800,13 +792,12 @@ async function telaIncidente(id) {
         h("div", { class: "card" }, h("h3", {}, "Alertas suprimidos (" + d.suppressed.length + ")"),
           h("div", { class: "chips" }, d.suppressed.length ? d.suppressed.map(s => chip(s, "warn"))
             : h("p", { class: "muted" }, "Nenhum dependente suprimido."))),
-        painelAcoes(d),
         cardAvaliacao(d),
         vinculados,
         h("div", { class: "card" }, h("h3", {}, "Linha do tempo"),
           h("ol", { class: "linha" }, d.timeline.map(e => h("li", {},
             h("time", {}, quando(e.at) + " · " + e.author), h("span", {}, e.description))))),
-      ], "incidentes");
+      ], "incidentes", [["Incidentes", "#/incidentes"]]);
   } catch (e) {
     if (!state.user) throw e;
     return shell("Incidente", "", [], h("div", { class: "card" },
@@ -1691,7 +1682,8 @@ function duracao(seg) {
 }
 
 function graficoLatencia(med) {
-  const L = 560, A = 150, n = Math.max(med.length, 1), larg = L / n;
+  // largura do desenho conforme a tela: o gráfico ocupa o cartão inteiro sem esticar o texto
+  const L = matchMedia("(min-width: 900px)").matches ? 1000 : 560, A = 150, n = Math.max(med.length, 1), larg = L / n;
   const valores = med.map(m => m.rtt_ms).filter(v => v != null);
   const maximo = Math.max(10, ...valores) * 1.15;
   const barras = med.map((m, i) => {
@@ -1791,7 +1783,7 @@ async function telaEquipamento(arg) {
   let nome = "";
   try { nome = decodeURIComponent(arg || ""); } catch { nome = ""; }
   if (!nome) return telaDashboard();
-  const voltar = h("a", { class: "btn", href: "#/topologia" }, icone("voltar"), "Topologia");
+  const trilha = [["Topologia", "#/topologia"]];
   let d, med;
   try {
     [d, med] = await Promise.all([
@@ -1799,7 +1791,7 @@ async function telaEquipamento(arg) {
       api("/devices/" + encodeURIComponent(nome) + "/measurements?limit=60")]);
   } catch (e) {
     if (!state.user) throw e;
-    return shell("Equipamento", "", [voltar], h("div", { class: "card" },
+    return shell("Equipamento", "", [], h("div", { class: "card" },
       vazio("erro", "Não foi possível abrir o equipamento", e.message)), "topologia");
   }
   const ult = d.last || {};
@@ -1865,8 +1857,8 @@ async function telaEquipamento(arg) {
     h("div", { class: "card-cab" }, h("h3", {}, icone("pulso"), "Tempo de resposta do SNMP"),
       h("span", { class: "muted" }, med.length + " medições mais recentes")), corpo);
   return shell(d.name, (TIPOS[d.type] || d.type) + " · " + (ESTADO_TEXTO[d.status] || d.status),
-    [voltar, d.incident ? h("a", { class: "btn primary", href: "#/incidente/" + d.incident.id }, icone("alerta"), "Ver " + d.incident.code) : null],
-    [h("div", { class: "grid cols" }, ident, hier), acessoPonto, metricas], "topologia");
+    [d.incident ? h("a", { class: "btn primary", href: "#/incidente/" + d.incident.id }, icone("alerta"), "Ver " + d.incident.code) : null],
+    [h("div", { class: "grid cols" }, ident, hier), acessoPonto, metricas], "topologia", trilha);
 }
 
 // ---------- rede de acesso: clientes, ONUs e atendimento ----------
@@ -2033,12 +2025,13 @@ function painelConfigAcesso(cfg) {
 
 async function telaClientes() {
   const f = filtroClientes();
-  const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
+  state.climite ||= 50;
+  const qs = new URLSearchParams([...Object.entries(f).filter(([, v]) => v), ["limite", state.climite]]).toString();
   const pode = podeEditarClientes();
   const [lista, pontos, cfg] = await Promise.all([api("/clientes" + (qs ? "?" + qs : "")),
     pode ? api("/clientes/pontos") : Promise.resolve([]),
     state.user.role === "gestor" ? api("/acesso/config") : Promise.resolve(null)]);
-  const filtrar = (k, v) => { f[k] = v; desenhar(); };
+  const filtrar = (k, v) => { f[k] = v; state.climite = 50; desenhar(); };
   const busca = h("form", { class: "filtros", role: "search", onsubmit: ev => {
       ev.preventDefault(); filtrar("q", ev.target.querySelector("#cq").value.trim()); } },
     h("input", { id: "cq", type: "search", value: f.q, placeholder: "Código, nº de série ou CTO", "aria-label": "Buscar cliente" }),
@@ -2082,8 +2075,9 @@ async function telaClientes() {
         busca,
         lista.itens.length ? h("div", { class: "tabela-caixa" }, tabela)
           : vazio("casa", "Nenhum cliente neste filtro", pode ? "Cadastre um cliente ou importe a lista do ERP." : null),
-        lista.total > lista.itens.length ? h("p", { class: "muted" }, "Mostrando " + lista.itens.length + " de " + lista.total
-          + ". Use a busca para refinar.") : null),
+        lista.total > lista.itens.length ? h("div", { class: "rodape-tabela" },
+          h("span", { class: "muted" }, "Mostrando " + lista.itens.length + " de " + lista.total + ", os que precisam de atenção primeiro"),
+          botao("Mostrar mais 50", () => { state.climite += 50; return desenhar(true); }, "ghost", "mais")) : null),
       pode ? painelImportarClientes() : null,
       cfg ? painelConfigAcesso(cfg) : null,
     ], "clientes");
@@ -2091,7 +2085,7 @@ async function telaClientes() {
 
 // ---------- ficha do cliente ----------
 function graficoSinal(amostras, lim) {
-  const L = 560, A = 180, esq = 46, dir = 10, cima = 10, baixo = 24;
+  const L = matchMedia("(min-width: 900px)").matches ? 1000 : 560, A = 180, esq = 46, dir = 10, cima = 10, baixo = 24;
   const ymin = -32, ymax = -6;
   const y = v => cima + (ymax - Math.max(ymin, Math.min(ymax, v))) / (ymax - ymin) * (A - cima - baixo);
   const tempos = amostras.map(a => new Date(a.at).getTime());
@@ -2178,14 +2172,14 @@ function tabelaAtendimentos(lista, comCliente = true) {
 }
 
 async function telaCliente(id) {
-  const voltar = h("a", { class: "btn", href: "#/clientes" }, icone("voltar"), "Clientes");
+  const trilha = [["Clientes", "#/clientes"]];
   let c;
   try {
     if (!/^\d+$/.test(id || "")) throw new Error("Cliente inválido");
     c = await api("/clientes/" + id);
   } catch (e) {
     if (!state.user) throw e;
-    return shell("Cliente", "", [voltar], h("div", { class: "card" }, vazio("erro", "Não foi possível abrir o cliente", e.message)), "clientes");
+    return shell("Cliente", "", [], h("div", { class: "card" }, vazio("erro", "Não foi possível abrir o cliente", e.message)), "clientes", trilha);
   }
   const pode = podeEditarClientes();
   const info = linhas => h("dl", { class: "info" }, linhas.filter(Boolean).flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
@@ -2245,7 +2239,7 @@ async function telaCliente(id) {
       botao("Sinal degradado", () => simular("/simulate/onu/" + c.id + "/atenuar", "Sinal 7 dB pior. Avance o ciclo."), "ghost", "pulso"),
       botao("Normalizar", () => simular("/simulate/onu/" + c.id + "/normal", "ONU normal. Avance o ciclo."), "ghost", "reparar"),
       botao("Avançar ciclo", () => simular("/simulate/ciclo", "Ciclo avançado"), "primary", "avancar"))) : null;
-  return shell("Cliente " + c.codigo, textoConexao(c), [voltar], [
+  return shell("Cliente " + c.codigo, textoConexao(c), [], [
     coletiva,
     h("div", { class: "grid cols" }, conexao, cadastro),
     cardRoteador(c),
@@ -2253,7 +2247,7 @@ async function telaCliente(id) {
     atend,
     h("div", { class: "card" }, h("h3", {}, "Últimas quedas"), quedas),
     simular,
-  ], "clientes");
+  ], "clientes", trilha);
 }
 
 function duracaoCurta(seg) {
@@ -2401,19 +2395,19 @@ function acoesAtendimento(a) {
 }
 
 async function telaAtendimento(id) {
-  const voltar = h("a", { class: "btn", href: "#/atendimentos" }, icone("voltar"), "Atendimentos");
+  const trilha = [["Atendimentos", "#/atendimentos"]];
   let a;
   try {
     if (!/^\d+$/.test(id || "")) throw new Error("Atendimento inválido");
     a = await api("/atendimentos/" + id);
   } catch (e) {
     if (!state.user) throw e;
-    return shell("Atendimento", "", [voltar], h("div", { class: "card" }, vazio("erro", "Não foi possível abrir o atendimento", e.message)), "atendimentos");
+    return shell("Atendimento", "", [], h("div", { class: "card" }, vazio("erro", "Não foi possível abrir o atendimento", e.message)), "atendimentos", trilha);
   }
   const r = a.retrato || {};
   const info = linhas => h("dl", { class: "info" }, linhas.filter(Boolean).flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
   return shell(a.code + " · cliente " + a.cliente, "Aberto em " + quando(a.aberto_em) + " por " + a.aberto_por + " · " + CANAL[a.canal],
-    [voltar, h("a", { class: "btn primary", href: ligacaoCliente(a.cliente_id) }, icone("casa"), "Ficha do cliente")], [
+    [h("a", { class: "btn primary", href: ligacaoCliente(a.cliente_id) }, icone("casa"), "Ficha do cliente")], [
       h("div", { class: "chips" }, estadoAtdChip(a.estado), chip(ENCAMINHAMENTO[a.encaminhamento], "info"),
         a.sugestao !== a.encaminhamento ? chip("Sugerido: " + ENCAMINHAMENTO[a.sugestao], "mute") : chip("Seguiu a sugestão", "ok"),
         a.acertou === true ? chip("Sugestão confirmada pelo diagnóstico", "ok") : a.acertou === false ? chip("Sugestão não bateu com o diagnóstico", "warn") : null),
@@ -2437,7 +2431,7 @@ async function telaAtendimento(id) {
       acoesAtendimento(a),
       h("div", { class: "card" }, h("h3", {}, "Linha do tempo"),
         h("ol", { class: "linha" }, a.eventos.map(e => h("li", {}, h("time", {}, quando(e.at) + " · " + e.autor), h("span", {}, e.descricao))))),
-    ], "atendimentos");
+    ], "atendimentos", trilha);
 }
 
 // ---------- resumo no painel e nos equipamentos ----------
@@ -2446,7 +2440,7 @@ function cardAcesso(res) {
   const t = res.totais;
   const irPara = ponto => () => { state.cf = { q: "", cor: "", situacao: "", ponto }; };
   const piores = res.portas.length ? res.portas : res.ctos;
-  const linhas = piores.slice(0, 6);
+  const linhas = piores.slice(0, matchMedia("(max-width: 640px)").matches ? 3 : 6);
   return h("div", { class: "card" },
     h("div", { class: "card-cab" }, h("h3", {}, icone("casa"), "Rede de acesso: " + res.clientes + " clientes"),
       h("a", { href: "#/clientes", onclick: irPara("") }, "Ver clientes", icone("seta"))),
