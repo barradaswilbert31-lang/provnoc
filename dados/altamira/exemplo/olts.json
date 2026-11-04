@@ -1,0 +1,22 @@
+[
+  {
+    "id": 1,
+    "pop_id": 1,
+    "nome": "OLT-CEN-01",
+    "ip_gerencia": "172.30.1.2",
+    "portas_pon": 16,
+    "modelo": "OLT simulada (provnoc-olt-sim)",
+    "lat": -3.2036,
+    "lon": -52.2087
+  },
+  {
+    "id": 2,
+    "pop_id": 2,
+    "nome": "OLT-BRA-01",
+    "ip_gerencia": "172.30.2.2",
+    "portas_pon": 16,
+    "modelo": "OLT simulada (provnoc-olt-sim)",
+    "lat": -3.2161,
+    "lon": -52.2242
+  }
+]

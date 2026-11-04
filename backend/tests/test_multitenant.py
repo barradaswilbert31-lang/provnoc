@@ -82,7 +82,8 @@ def _nomes(resp) -> set[str]:
 # ---------- leitura ----------
 def test_me_mostra_o_provedor(b, autenticar):
     me = client.get("/me", headers=b["noc"]).json()
-    assert me["provedor"] == {"id": b["id"], "nome": "Fibra Teste B", "plataforma": False}
+    assert me["provedor"] == {"id": b["id"], "nome": "Fibra Teste B", "plataforma": False,
+                              "ficticio": False}
     assert client.get("/me", headers=autenticar("noc")).json()["provedor"]["plataforma"] is True
 
 

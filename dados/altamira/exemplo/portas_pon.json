@@ -1,0 +1,26 @@
+[
+  {
+    "id": 1,
+    "olt_id": 1,
+    "slot": 1,
+    "porta": 1
+  },
+  {
+    "id": 2,
+    "olt_id": 1,
+    "slot": 1,
+    "porta": 2
+  },
+  {
+    "id": 3,
+    "olt_id": 2,
+    "slot": 1,
+    "porta": 1
+  },
+  {
+    "id": 4,
+    "olt_id": 2,
+    "slot": 1,
+    "porta": 2
+  }
+]
