@@ -1,0 +1,290 @@
+[
+  {
+    "id": 1,
+    "cto_id": 1,
+    "porta_cto": 1,
+    "numero_serie": "ALTM000A0001",
+    "modelo": "HG8145V5",
+    "cliente_id": 1,
+    "rx_base_dbm": -18.3
+  },
+  {
+    "id": 2,
+    "cto_id": 1,
+    "porta_cto": 2,
+    "numero_serie": "ALTM000A0002",
+    "modelo": "HG8145V5",
+    "cliente_id": 2,
+    "rx_base_dbm": -19.1
+  },
+  {
+    "id": 3,
+    "cto_id": 1,
+    "porta_cto": 3,
+    "numero_serie": "ALTM000A0003",
+    "modelo": "HG8145V5",
+    "cliente_id": 3,
+    "rx_base_dbm": -19.9
+  },
+  {
+    "id": 4,
+    "cto_id": 1,
+    "porta_cto": 4,
+    "numero_serie": "ALTM000A0004",
+    "modelo": "HG8145V5",
+    "cliente_id": 4,
+    "rx_base_dbm": -20.7
+  },
+  {
+    "id": 5,
+    "cto_id": 2,
+    "porta_cto": 1,
+    "numero_serie": "ALTM000A0005",
+    "modelo": "HG8145V5",
+    "cliente_id": 5,
+    "rx_base_dbm": -21.5
+  },
+  {
+    "id": 6,
+    "cto_id": 2,
+    "porta_cto": 2,
+    "numero_serie": "ALTM000A0006",
+    "modelo": "HG8145V5",
+    "cliente_id": 6,
+    "rx_base_dbm": -22.3
+  },
+  {
+    "id": 7,
+    "cto_id": 2,
+    "porta_cto": 3,
+    "numero_serie": "ALTM000A0007",
+    "modelo": "HG8145V5",
+    "cliente_id": 7,
+    "rx_base_dbm": -23.1
+  },
+  {
+    "id": 8,
+    "cto_id": 2,
+    "porta_cto": 4,
+    "numero_serie": "ALTM000A0008",
+    "modelo": "HG8145V5",
+    "cliente_id": 8,
+    "rx_base_dbm": -23.9
+  },
+  {
+    "id": 9,
+    "cto_id": 3,
+    "porta_cto": 1,
+    "numero_serie": "ALTM000A0009",
+    "modelo": "HG8145V5",
+    "cliente_id": 9,
+    "rx_base_dbm": -17.5
+  },
+  {
+    "id": 10,
+    "cto_id": 3,
+    "porta_cto": 2,
+    "numero_serie": "ALTM000A000A",
+    "modelo": "HG8145V5",
+    "cliente_id": 10,
+    "rx_base_dbm": -18.3
+  },
+  {
+    "id": 11,
+    "cto_id": 3,
+    "porta_cto": 3,
+    "numero_serie": "ALTM000A000B",
+    "modelo": "HG8145V5",
+    "cliente_id": 11,
+    "rx_base_dbm": -19.1
+  },
+  {
+    "id": 12,
+    "cto_id": 3,
+    "porta_cto": 4,
+    "numero_serie": "ALTM000A000C",
+    "modelo": "HG8145V5",
+    "cliente_id": 12,
+    "rx_base_dbm": -19.9
+  },
+  {
+    "id": 13,
+    "cto_id": 4,
+    "porta_cto": 1,
+    "numero_serie": "ALTM000A000D",
+    "modelo": "HG8145V5",
+    "cliente_id": 13,
+    "rx_base_dbm": -20.7
+  },
+  {
+    "id": 14,
+    "cto_id": 4,
+    "porta_cto": 2,
+    "numero_serie": "ALTM000A000E",
+    "modelo": "HG8145V5",
+    "cliente_id": 14,
+    "rx_base_dbm": -21.5
+  },
+  {
+    "id": 15,
+    "cto_id": 4,
+    "porta_cto": 3,
+    "numero_serie": "ALTM000A000F",
+    "modelo": "HG8145V5",
+    "cliente_id": 15,
+    "rx_base_dbm": -22.3
+  },
+  {
+    "id": 16,
+    "cto_id": 4,
+    "porta_cto": 4,
+    "numero_serie": "ALTM000A0010",
+    "modelo": "HG8145V5",
+    "cliente_id": 16,
+    "rx_base_dbm": -23.1
+  },
+  {
+    "id": 17,
+    "cto_id": 5,
+    "porta_cto": 1,
+    "numero_serie": "ALTM000A0011",
+    "modelo": "HG8145V5",
+    "cliente_id": 17,
+    "rx_base_dbm": -23.9
+  },
+  {
+    "id": 18,
+    "cto_id": 5,
+    "porta_cto": 2,
+    "numero_serie": "ALTM000A0012",
+    "modelo": "HG8145V5",
+    "cliente_id": 18,
+    "rx_base_dbm": -17.5
+  },
+  {
+    "id": 19,
+    "cto_id": 5,
+    "porta_cto": 3,
+    "numero_serie": "ALTM000A0013",
+    "modelo": "HG8145V5",
+    "cliente_id": 19,
+    "rx_base_dbm": -18.3
+  },
+  {
+    "id": 20,
+    "cto_id": 5,
+    "porta_cto": 4,
+    "numero_serie": "ALTM000A0014",
+    "modelo": "HG8145V5",
+    "cliente_id": 20,
+    "rx_base_dbm": -19.1
+  },
+  {
+    "id": 21,
+    "cto_id": 6,
+    "porta_cto": 1,
+    "numero_serie": "ALTM000A0015",
+    "modelo": "HG8145V5",
+    "cliente_id": 21,
+    "rx_base_dbm": -19.9
+  },
+  {
+    "id": 22,
+    "cto_id": 6,
+    "porta_cto": 2,
+    "numero_serie": "ALTM000A0016",
+    "modelo": "HG8145V5",
+    "cliente_id": 22,
+    "rx_base_dbm": -20.7
+  },
+  {
+    "id": 23,
+    "cto_id": 6,
+    "porta_cto": 3,
+    "numero_serie": "ALTM000A0017",
+    "modelo": "HG8145V5",
+    "cliente_id": 23,
+    "rx_base_dbm": -21.5
+  },
+  {
+    "id": 24,
+    "cto_id": 6,
+    "porta_cto": 4,
+    "numero_serie": "ALTM000A0018",
+    "modelo": "HG8145V5",
+    "cliente_id": 24,
+    "rx_base_dbm": -22.3
+  },
+  {
+    "id": 25,
+    "cto_id": 7,
+    "porta_cto": 1,
+    "numero_serie": "ALTM000A0019",
+    "modelo": "HG8145V5",
+    "cliente_id": 25,
+    "rx_base_dbm": -23.1
+  },
+  {
+    "id": 26,
+    "cto_id": 7,
+    "porta_cto": 2,
+    "numero_serie": "ALTM000A001A",
+    "modelo": "HG8145V5",
+    "cliente_id": 26,
+    "rx_base_dbm": -23.9
+  },
+  {
+    "id": 27,
+    "cto_id": 7,
+    "porta_cto": 3,
+    "numero_serie": "ALTM000A001B",
+    "modelo": "HG8145V5",
+    "cliente_id": 27,
+    "rx_base_dbm": -17.5
+  },
+  {
+    "id": 28,
+    "cto_id": 7,
+    "porta_cto": 4,
+    "numero_serie": "ALTM000A001C",
+    "modelo": "HG8145V5",
+    "cliente_id": 28,
+    "rx_base_dbm": -18.3
+  },
+  {
+    "id": 29,
+    "cto_id": 8,
+    "porta_cto": 1,
+    "numero_serie": "ALTM000A001D",
+    "modelo": "HG8145V5",
+    "cliente_id": 29,
+    "rx_base_dbm": -19.1
+  },
+  {
+    "id": 30,
+    "cto_id": 8,
+    "porta_cto": 2,
+    "numero_serie": "ALTM000A001E",
+    "modelo": "HG8145V5",
+    "cliente_id": 30,
+    "rx_base_dbm": -19.9
+  },
+  {
+    "id": 31,
+    "cto_id": 8,
+    "porta_cto": 3,
+    "numero_serie": "ALTM000A001F",
+    "modelo": "HG8145V5",
+    "cliente_id": 31,
+    "rx_base_dbm": -20.7
+  },
+  {
+    "id": 32,
+    "cto_id": 8,
+    "porta_cto": 4,
+    "numero_serie": "ALTM000A0020",
+    "modelo": "HG8145V5",
+    "cliente_id": 32,
+    "rx_base_dbm": -21.5
+  }
+]

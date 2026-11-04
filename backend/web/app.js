@@ -252,6 +252,9 @@ function shell(titulo, subtitulo, acoes, conteudo, ativo, trilha = null) {
             icone(escuro ? "sol" : "lua")),
           botao("Sair", sair, "ghost", "sair")))),
     h("main", { class: "main", id: "conteudo" },
+      state.user.provedor && state.user.provedor.ficticio ? h("div", { class: "faixa-ficticia", role: "note" }, icone("info"),
+        h("span", {}, h("strong", {}, "Rede fictícia de laboratório. "),
+          "Equipamentos, clientes e números deste provedor são inventados para demonstração.")) : null,
       h("header", { class: "top" },
         h("div", { class: "top-texto" },
           trilha ? h("nav", { class: "trilha", "aria-label": "Você está em" }, trilha.flatMap(([nome, href], i) =>

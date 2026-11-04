@@ -22,6 +22,7 @@ class Usuario:
     provedor_id: int
     provedor_nome: str = ""
     plataforma: bool = False     # usuário do provedor que hospeda a plataforma
+    ficticio: bool = False       # provedor de rede fictícia (laboratório)
 
 
 def ip_de(request: Request) -> str | None:
@@ -64,12 +65,12 @@ def usuario_atual(request: Request, token: str | None = Depends(oauth2)) -> Usua
     with engine.connect() as conn:
         u = conn.execute(
             text("SELECT u.id, u.username, u.name, u.role, u.active, u.session_version, u.provedor_id, "
-                 "p.nome AS provedor_nome, p.plataforma, p.ativo AS provedor_ativo "
+                 "p.nome AS provedor_nome, p.plataforma, p.ficticio, p.ativo AS provedor_ativo "
                  "FROM users u JOIN provedores p ON p.id = u.provedor_id WHERE u.username = :u"),
             {"u": username}).one_or_none()
     if u is None or not u.active or not u.provedor_ativo or u.session_version != versao:
         raise erro
-    return Usuario(u.id, u.username, u.name, u.role, u.provedor_id, u.provedor_nome, u.plataforma)
+    return Usuario(u.id, u.username, u.name, u.role, u.provedor_id, u.provedor_nome, u.plataforma, u.ficticio)
 
 
 def so_plataforma(request: Request, user: Usuario) -> None:

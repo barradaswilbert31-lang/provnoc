@@ -279,6 +279,13 @@ def main() -> None:
     fd.add_argument("--recriar", action="store_true", help="apaga o provedor de demonstração e cria de novo")
     fd.add_argument("--apagar", action="store_true", help="só apaga o provedor de demonstração")
     fd.add_argument("--posicoes", action="store_true", help="põe (ou repõe) a rede de demonstração no mapa, sem recriar")
+    av = sub.add_parser("altamira-validar", help="confere os arquivos JSON da rede de Altamira contra o contrato (não grava nada)")
+    av.add_argument("pasta", help="pasta com nucleo.json, pops.json, olts.json, portas_pon.json, ctos.json, clientes.json e onus.json")
+    sa = sub.add_parser("seed-altamira", help="cria o provedor fictício altamira-lab a partir dos arquivos do contrato")
+    sa.add_argument("--dados", help="pasta dos arquivos JSON (ex.: ../dados/altamira/exemplo)")
+    sa.add_argument("--adaptador", default="simulado", help="como ler as OLTs: simulado (padrão) ou snmp-lab")
+    sa.add_argument("--recriar", action="store_true", help="apaga o provedor altamira-lab e carrega de novo")
+    sa.add_argument("--apagar", action="store_true", help="só apaga o provedor altamira-lab")
     pl = sub.add_parser("piloto-lab", help="piloto de laboratório: rede FTTH simulada, ocorrências sorteadas e relatório P1-P6")
     pl.add_argument("--ciclos", type=int, default=600, help="ciclos de coleta (20 a 5000; padrão 600 = 10 h simuladas)")
     pl.add_argument("--semente", type=int, default=7, help="semente do sorteio (a mesma semente repete o piloto)")
@@ -332,6 +339,41 @@ def main() -> None:
             print(f"Relatório gravado em {args.saida}")
         else:
             print(texto)
+        return
+
+    if args.cmd == "altamira-validar":
+        from . import altamira
+        try:
+            r = altamira.ler(args.pasta)
+        except altamira.ContratoInvalido as e:
+            raise SystemExit("\n".join(e.erros))
+        erros = altamira.validar(r)
+        for e in erros:
+            print(e)
+        print(", ".join(f"{k}: {v}" for k, v in altamira.resumo(r).items()))
+        raise SystemExit(f"{len(erros)} erro(s): corrija antes de carregar." if erros else 0)
+
+    if args.cmd == "seed-altamira":
+        from . import altamira, demo_ftth
+        if args.apagar or args.recriar:
+            print(f"Provedor {altamira.SLUG} apagado." if demo_ftth.apagar(engine, altamira.SLUG)
+                  else f"Não havia provedor {altamira.SLUG}.")
+            if args.apagar:
+                return
+        if not args.dados:
+            raise SystemExit("Informe a pasta dos arquivos: --dados ../dados/altamira/exemplo")
+        try:
+            r = altamira.carregar(engine, args.dados, adaptador=args.adaptador)
+        except altamira.ContratoInvalido as e:
+            raise SystemExit("Nada foi gravado. Erros no contrato:\n" + "\n".join(e.erros))
+        except ValueError as e:
+            raise SystemExit(str(e))
+        print(f"Provedor '{altamira.NOME}' ({altamira.SLUG}) criado: "
+              + ", ".join(f"{k} {v}" for k, v in r.items() if k not in ("provedor", "senhas")) + ".")
+        print("Usuários (anote as senhas: elas não são mostradas de novo):")
+        for u, s_ in r["senhas"].items():
+            print(f"  {u:<17} {s_}")
+        print("Ele não tem destino de avisos: nada é enviado ao Telegram ou ao e-mail.")
         return
 
     if args.cmd == "ftth-demo":

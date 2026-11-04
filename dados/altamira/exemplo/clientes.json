@@ -1,0 +1,194 @@
+[
+  {
+    "id": 1,
+    "codigo": "ATM-00001",
+    "plano": "500 Mega",
+    "situacao": "ativo"
+  },
+  {
+    "id": 2,
+    "codigo": "ATM-00002",
+    "plano": "600 Mega",
+    "situacao": "ativo"
+  },
+  {
+    "id": 3,
+    "codigo": "ATM-00003",
+    "plano": "1 Giga",
+    "situacao": "ativo"
+  },
+  {
+    "id": 4,
+    "codigo": "ATM-00004",
+    "plano": "300 Mega",
+    "situacao": "ativo"
+  },
+  {
+    "id": 5,
+    "codigo": "ATM-00005",
+    "plano": "500 Mega",
+    "situacao": "ativo"
+  },
+  {
+    "id": 6,
+    "codigo": "ATM-00006",
+    "plano": "600 Mega",
+    "situacao": "ativo"
+  },
+  {
+    "id": 7,
+    "codigo": "ATM-00007",
+    "plano": "1 Giga",
+    "situacao": "suspenso"
+  },
+  {
+    "id": 8,
+    "codigo": "ATM-00008",
+    "plano": "300 Mega",
+    "situacao": "ativo"
+  },
+  {
+    "id": 9,
+    "codigo": "ATM-00009",
+    "plano": "500 Mega",
+    "situacao": "ativo"
+  },
+  {
+    "id": 10,
+    "codigo": "ATM-00010",
+    "plano": "600 Mega",
+    "situacao": "ativo"
+  },
+  {
+    "id": 11,
+    "codigo": "ATM-00011",
+    "plano": "1 Giga",
+    "situacao": "ativo"
+  },
+  {
+    "id": 12,
+    "codigo": "ATM-00012",
+    "plano": "300 Mega",
+    "situacao": "ativo"
+  },
+  {
+    "id": 13,
+    "codigo": "ATM-00013",
+    "plano": "500 Mega",
+    "situacao": "ativo"
+  },
+  {
+    "id": 14,
+    "codigo": "ATM-00014",
+    "plano": "600 Mega",
+    "situacao": "ativo"
+  },
+  {
+    "id": 15,
+    "codigo": "ATM-00015",
+    "plano": "1 Giga",
+    "situacao": "ativo"
+  },
+  {
+    "id": 16,
+    "codigo": "ATM-00016",
+    "plano": "300 Mega",
+    "situacao": "ativo"
+  },
+  {
+    "id": 17,
+    "codigo": "ATM-00017",
+    "plano": "500 Mega",
+    "situacao": "ativo"
+  },
+  {
+    "id": 18,
+    "codigo": "ATM-00018",
+    "plano": "600 Mega",
+    "situacao": "ativo"
+  },
+  {
+    "id": 19,
+    "codigo": "ATM-00019",
+    "plano": "1 Giga",
+    "situacao": "ativo"
+  },
+  {
+    "id": 20,
+    "codigo": "ATM-00020",
+    "plano": "300 Mega",
+    "situacao": "ativo"
+  },
+  {
+    "id": 21,
+    "codigo": "ATM-00021",
+    "plano": "500 Mega",
+    "situacao": "ativo"
+  },
+  {
+    "id": 22,
+    "codigo": "ATM-00022",
+    "plano": "600 Mega",
+    "situacao": "ativo"
+  },
+  {
+    "id": 23,
+    "codigo": "ATM-00023",
+    "plano": "1 Giga",
+    "situacao": "ativo"
+  },
+  {
+    "id": 24,
+    "codigo": "ATM-00024",
+    "plano": "300 Mega",
+    "situacao": "ativo"
+  },
+  {
+    "id": 25,
+    "codigo": "ATM-00025",
+    "plano": "500 Mega",
+    "situacao": "ativo"
+  },
+  {
+    "id": 26,
+    "codigo": "ATM-00026",
+    "plano": "600 Mega",
+    "situacao": "ativo"
+  },
+  {
+    "id": 27,
+    "codigo": "ATM-00027",
+    "plano": "1 Giga",
+    "situacao": "ativo"
+  },
+  {
+    "id": 28,
+    "codigo": "ATM-00028",
+    "plano": "300 Mega",
+    "situacao": "ativo"
+  },
+  {
+    "id": 29,
+    "codigo": "ATM-00029",
+    "plano": "500 Mega",
+    "situacao": "ativo"
+  },
+  {
+    "id": 30,
+    "codigo": "ATM-00030",
+    "plano": "600 Mega",
+    "situacao": "ativo"
+  },
+  {
+    "id": 31,
+    "codigo": "ATM-00031",
+    "plano": "1 Giga",
+    "situacao": "ativo"
+  },
+  {
+    "id": 32,
+    "codigo": "ATM-00032",
+    "plano": "300 Mega",
+    "situacao": "ativo"
+  }
+]

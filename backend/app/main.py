@@ -284,7 +284,8 @@ def me(user: Usuario = Depends(usuario_atual)):
     with engine.connect() as conn:
         ativo = conn.execute(text("SELECT totp_ativo FROM users WHERE id = :i"), {"i": user.id}).scalar()
     return {"id": user.id, "username": user.username, "name": user.name, "role": user.role, "totp_ativo": ativo,
-            "provedor": {"id": user.provedor_id, "nome": user.provedor_nome, "plataforma": user.plataforma}}
+            "provedor": {"id": user.provedor_id, "nome": user.provedor_nome, "plataforma": user.plataforma,
+                         "ficticio": user.ficticio}}
 
 
 def _cookie_sessao(request: Request, response: Response, token: str) -> None:

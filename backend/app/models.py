@@ -46,6 +46,8 @@ class Provedor(Base):
     onu_quedas_amarelo: Mapped[int] = mapped_column(Integer, default=3, server_default="3")
     # gerência dos roteadores dos clientes (TR-069): vazio (não lê), "simulado" ou "genieacs"
     acs: Mapped[str | None] = mapped_column(String(12))
+    # rede fictícia (laboratório, apresentação): a interface avisa em todas as telas
+    ficticio: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
 
     __table_args__ = (
         # um único provedor da plataforma
@@ -85,10 +87,15 @@ class Device(Base):
     # posição no mapa da rede (graus decimais, WGS 84); vazia, o equipamento fica fora do mapa
     latitude: Mapped[float | None] = mapped_column(Float)
     longitude: Mapped[float | None] = mapped_column(Float)
+    # cadastro da rede de acesso (contrato da rede de Altamira, docs/contratos.md)
+    regiao: Mapped[str | None] = mapped_column(String(40))
+    bairro: Mapped[str | None] = mapped_column(String(80))
+    capacidade: Mapped[int | None] = mapped_column(SmallInteger)      # portas da CTO
 
     __table_args__ = (
         CheckConstraint("type IN ('router','pop','olt','pon','cto','switch','radio')", name="ck_devices_type"),
         CheckConstraint("adaptador IS NULL OR type = 'olt'", name="ck_devices_adaptador"),
+        CheckConstraint("capacidade IS NULL OR (type = 'cto' AND capacidade BETWEEN 1 AND 64)", name="ck_devices_capacidade"),
         CheckConstraint("(latitude IS NULL) = (longitude IS NULL) AND (latitude IS NULL OR "
                         "(latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180))", name="ck_devices_posicao"),
         CheckConstraint("status IN ('up','down','unknown')", name="ck_devices_status"),
@@ -361,6 +368,7 @@ class Onu(Base):
     cliente_id: Mapped[int | None] = mapped_column(Integer, unique=True)
     device_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)   # CTO ou porta PON
     modelo: Mapped[str | None] = mapped_column(String(40))
+    porta_cto: Mapped[int | None] = mapped_column(SmallInteger)       # em que porta da CTO o drop está ligado
     # estado lido da OLT: online, offline ou sem_leitura (OLT inacessível ou ONU fora da leitura)
     status: Mapped[str] = mapped_column(String(12), default="sem_leitura", server_default="sem_leitura")
     motivo: Mapped[str | None] = mapped_column(String(12))     # da última queda: los, dying_gasp, desconhecido
@@ -373,6 +381,7 @@ class Onu(Base):
 
     __table_args__ = (
         UniqueConstraint("provedor_id", "numero_serie", name="uq_onus_provedor_serie"),
+        UniqueConstraint("device_id", "porta_cto", name="uq_onus_porta_da_cto"),
         ForeignKeyConstraint(["device_id", "provedor_id"], ["devices.id", "devices.provedor_id"],
                              name="fk_onus_ponto_mesmo_provedor"),
         ForeignKeyConstraint(["cliente_id", "provedor_id"], ["clientes.id", "clientes.provedor_id"],

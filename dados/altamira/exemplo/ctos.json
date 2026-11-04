@@ -1,0 +1,74 @@
+[
+  {
+    "id": 1,
+    "porta_pon_id": 1,
+    "nome": "CTO-CEN-0001",
+    "capacidade": 8,
+    "bairro": "Centro",
+    "lat": -3.1981,
+    "lon": -52.2102
+  },
+  {
+    "id": 2,
+    "porta_pon_id": 1,
+    "nome": "CTO-CEN-0002",
+    "capacidade": 8,
+    "bairro": "Centro",
+    "lat": -3.1966,
+    "lon": -52.2072
+  },
+  {
+    "id": 3,
+    "porta_pon_id": 2,
+    "nome": "CTO-CEN-0003",
+    "capacidade": 8,
+    "bairro": "Catedral",
+    "lat": -3.2061,
+    "lon": -52.2102
+  },
+  {
+    "id": 4,
+    "porta_pon_id": 2,
+    "nome": "CTO-CEN-0004",
+    "capacidade": 8,
+    "bairro": "Catedral",
+    "lat": -3.2046,
+    "lon": -52.2072
+  },
+  {
+    "id": 5,
+    "porta_pon_id": 3,
+    "nome": "CTO-BRA-0001",
+    "capacidade": 8,
+    "bairro": "Brasília",
+    "lat": -3.2106,
+    "lon": -52.2257
+  },
+  {
+    "id": 6,
+    "porta_pon_id": 3,
+    "nome": "CTO-BRA-0002",
+    "capacidade": 8,
+    "bairro": "Brasília",
+    "lat": -3.2091,
+    "lon": -52.2227
+  },
+  {
+    "id": 7,
+    "porta_pon_id": 4,
+    "nome": "CTO-BRA-0003",
+    "capacidade": 8,
+    "bairro": "Premem",
+    "lat": -3.2186,
+    "lon": -52.2257
+  },
+  {
+    "id": 8,
+    "porta_pon_id": 4,
+    "nome": "CTO-BRA-0004",
+    "capacidade": 8,
+    "bairro": "Premem",
+    "lat": -3.2171,
+    "lon": -52.2227
+  }
+]

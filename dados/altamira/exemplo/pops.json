@@ -1,0 +1,32 @@
+[
+  {
+    "id": 1,
+    "nome": "POP-CENTRO",
+    "sigla": "CEN",
+    "regiao": "Centro",
+    "bairros": [
+      "Centro",
+      "Catedral"
+    ],
+    "ip_gerencia": "10.0.0.11",
+    "pai": 1,
+    "pai_reserva": null,
+    "lat": -3.2035,
+    "lon": -52.2085
+  },
+  {
+    "id": 2,
+    "nome": "POP-BRASILIA",
+    "sigla": "BRA",
+    "regiao": "Brasília",
+    "bairros": [
+      "Brasília",
+      "Premem"
+    ],
+    "ip_gerencia": "10.0.0.12",
+    "pai": 1,
+    "pai_reserva": null,
+    "lat": -3.216,
+    "lon": -52.224
+  }
+]
