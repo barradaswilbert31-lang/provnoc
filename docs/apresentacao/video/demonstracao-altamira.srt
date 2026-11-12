@@ -1,0 +1,107 @@
+1
+00:00:00,816 --> 00:00:12,221
+Nesta demonstração, uma falha feita direto num roteador da rede vira um chamado no ProvNOC, sem ninguém mexer no sistema.
+
+2
+00:00:12,780 --> 00:00:18,710
+A rede é fictícia, inspirada na cidade de Altamira, no Pará.
+
+3
+00:00:19,030 --> 00:00:25,567
+Mas os roteadores são MikroTik de verdade, e a gravação é em tempo real.
+
+4
+00:00:26,825 --> 00:00:32,484
+Primeiro, entramos no ProvNOC como operador do NOC.
+
+5
+00:00:38,442 --> 00:00:45,763
+A faixa amarela lembra que os equipamentos e os clientes deste provedor são inventados.
+
+6
+00:00:46,318 --> 00:00:50,216
+No painel, a rede está toda no ar.
+
+7
+00:00:51,793 --> 00:01:03,765
+A topologia mostra a árvore da rede: o roteador de borda, dois POPs, as OLTs, as portas de fibra e as caixas de atendimento.
+
+8
+00:01:04,085 --> 00:01:09,957
+É esse desenho que o ProvNOC usa para achar a causa de uma queda.
+
+9
+00:01:11,434 --> 00:01:17,570
+Agora, a WebFig: a tela de administração do roteador de borda.
+
+10
+00:01:21,376 --> 00:01:25,049
+Estas são as portas do roteador.
+
+11
+00:01:25,369 --> 00:01:29,511
+A ether2 liga a borda ao POP do Centro.
+
+12
+00:01:30,064 --> 00:01:37,260
+Vamos desligar essa porta, como se a fibra entre os dois tivesse sido cortada.
+
+13
+00:01:40,022 --> 00:01:45,830
+O ProvNOC não abre chamado por causa de um ping perdido.
+
+14
+00:01:46,150 --> 00:01:50,820
+Ele espera três ciclos seguidos sem resposta.
+
+15
+00:01:51,140 --> 00:01:55,587
+Aqui, cada ciclo dura quinze segundos.
+
+16
+00:01:55,907 --> 00:02:00,241
+Num provedor de verdade, seria um minuto.
+
+17
+00:02:19,320 --> 00:02:22,501
+Pronto: um único chamado.
+
+18
+00:02:24,736 --> 00:02:27,985
+A causa raiz é o POP Centro.
+
+19
+00:02:28,305 --> 00:02:33,571
+O roteador de borda, acima dele, continua no ar.
+
+20
+00:02:34,124 --> 00:02:42,056
+No impacto, os clientes que ficaram sem serviço e a prioridade calculada a partir deles.
+
+21
+00:02:42,612 --> 00:02:49,504
+A OLT, as portas e as caixas atrás do POP também pararam de responder.
+
+22
+00:02:49,824 --> 00:02:55,635
+Mas entram como consequência, e não como chamados separados.
+
+23
+00:02:57,061 --> 00:02:59,889
+Voltamos ao roteador.
+
+24
+00:03:05,763 --> 00:03:10,710
+A fibra foi consertada: ligamos a porta de novo.
+
+25
+00:03:13,468 --> 00:03:20,010
+O sistema espera dois ciclos com resposta e fecha o chamado sozinho.
+
+26
+00:03:52,892 --> 00:03:55,482
+Chamado resolvido.
+
+27
+00:03:56,742 --> 00:04:04,656
+Da falha no roteador ao chamado aberto e fechado, sem ninguém mexer no ProvNOC.

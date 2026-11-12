@@ -243,3 +243,8 @@ docs/tutorial/producao/saida*/
 docs/tutorial/producao/chrome-perfil/
 docs/tutorial/producao/final/
 docs/tutorial/producao/bk/
+
+# vídeo da demonstração: quadros, voz e MP4 ficam fora do git
+docs/apresentacao/video/saida*/
+docs/apresentacao/video/voz_lista.json
+docs/apresentacao/video/*.mp4
