@@ -223,7 +223,7 @@ Se faltar tempo, corta-se nesta ordem: BGP → PPPoE → anel → rotas no mapa.
 | Etapa | Entrega | Como saber que funcionou |
 |---|---|---|
 | 0 | este contrato, a carga (`seed-altamira`) e o exemplo | o provedor `altamira-lab` aparece com a faixa "rede fictícia" e a topologia do exemplo |
-| 1 | núcleo no GNS3 + coletor do ProvNOC como nó do GNS3 | desligar `ether2` na BORDA-01 abre chamado com causa raiz POP-CENTRO |
+| 1 | núcleo com 3 CHR + coletor do ProvNOC na gerência, neste computador ([`lab/altamira/`](../lab/altamira/LEIA-ME.md)); no GNS3, os mesmos `.rsc` | desligar `ether2` na BORDA-01 abre chamado com causa raiz POP-CENTRO |
 | 2 | OLTs simuladas atrás dos POPs, perfil `snmp-altamira`, estado da porta PON | `POST /falha` numa PON abre chamado com causa na porta, não na OLT |
 | 3 | conjunto completo do gerador, desempenho com 9.000 clientes, mapa | ciclo de coleta abaixo de 10 s, mapa abre em menos de 2 s |
 | 4 | anel entre POPs | cair um enlace do anel **não** abre chamado (o OSPF desvia) |

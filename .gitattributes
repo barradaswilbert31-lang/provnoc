@@ -8,3 +8,6 @@ deploy/* text eol=lf
 *.jpg binary
 *.zip binary
 lab/routeros/*.sh text eol=lf
+lab/altamira/*.sh text eol=lf
+# configurações coladas no console do RouterOS
+lab/gns3/rsc/*.rsc text eol=lf

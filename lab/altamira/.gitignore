@@ -1,0 +1,2 @@
+# token do coletor e senha dos roteadores: nunca no Git
+*.env

@@ -3,6 +3,7 @@
 # A senha do admin NAO esta aqui: defina a sua no primeiro login.
 
 /system identity set name=BORDA-01
+/ip dhcp-client remove [find interface=ether1]
 /interface bridge add name=loopback comment="loopback: endereco monitorado pelo ProvNOC"
 
 /ip address
