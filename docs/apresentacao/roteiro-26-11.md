@@ -7,9 +7,9 @@
 | # | Parte | Quem | Tempo | Acumulado |
 |---|---|---|---|---|
 | 1 | Abertura e o problema | Ruberty | 2:30 | 2:30 |
-| 2 | Como o ProvNOC funciona | Daniel | 3:30 | 6:00 |
-| 3 | A rede de laboratório e os resultados | João | 3:00 | 9:00 |
-| 4 | Demonstração ao vivo | Wilbert | 5:00 | 14:00 |
+| 2 | Como o ProvNOC funciona e as ferramentas usadas | Daniel | 4:30 | 7:00 |
+| 3 | A rede de laboratório e os resultados | João | 2:30 | 9:30 |
+| 4 | Demonstração ao vivo | Wilbert | 4:30 | 14:00 |
 | 5 | Limites, próximos passos e encerramento | Ruberty | 1:00 | 15:00 |
 | | Perguntas | todos (tabela no fim) | | |
 
@@ -35,7 +35,7 @@ As falas abaixo são sugestões. Não leiam: usem como guia e falem com as próp
 
 ---
 
-## 2. Como o ProvNOC funciona (Daniel, 3:30)
+## 2. Como o ProvNOC funciona e as ferramentas usadas (Daniel, 4:30)
 
 **Na tela:** um slide com o fluxo em quatro caixas: **Topologia → Coleta → Correlação → Chamado**. Depois um slide curto de segurança e LGPD.
 
@@ -54,14 +54,62 @@ As falas abaixo são sugestões. Não leiam: usem como guia e falem com as próp
 > Ele também acompanha o cliente na ponta: lê o estado de cada ONU, o aparelho de fibra da casa do cliente, e usa isso para confirmar quedas de caixa e ajudar o atendimento.
 >
 > Sobre segurança: login com verificação em duas etapas, perfis de gestor, NOC e técnico, registro de auditoria de tudo, e vários provedores na mesma instalação, cada um vendo só a própria rede. E pensando na LGPD, o sistema não guarda nome, CPF nem endereço de cliente: só um código.
+
+### As ferramentas e como elas se conectam (cerca de 1 minuto)
+
+**Na tela:** o desenho abaixo, refeito no slide com caixas e setas. A tabela fica de apoio para as perguntas; não precisa ir inteira para o slide.
+
+```
+   REDE DO PROVEDOR                 COLETOR                     SERVIDOR DO PROVNOC                   EQUIPE DO NOC
+ ┌──────────────────────┐  ping   ┌────────────┐   HTTPS   ┌──────────────────────────┐  navegador ┌───────────────┐
+ │ roteadores MikroTik, │ ◄────── │  agente    │ ────────► │ API: Python + FastAPI    │ ◄────────► │ interface web │
+ │ OLTs e ONUs          │  SNMP   │  Python    │  medições │ correlação e chamados    │            │ (HTML/CSS/JS) │
+ └──────────────────────┘         └────────────┘           │            │             │            └───────────────┘
+                                                           │   banco PostgreSQL       │ ──► avisos: Telegram e e-mail
+                                                           └──────────────────────────┘
+   de onde vem o desenho da rede: planilha CSV, Zabbix, relatório do ERP, LLDP dos roteadores ──► API
+   roteador Wi-Fi do cliente: GenieACS (TR-069) ◄──► API
+   tudo em contêineres Docker; HTTPS pelo Caddy; mais de 500 testes automáticos no GitHub a cada mudança
+```
+
+**Fala sugerida:**
+
+> Por dentro, o ProvNOC é feito em Python. Vou seguir o caminho de uma medição.
+>
+> O **coletor** é um programa em Python que roda dentro da rede do provedor. Ele faz ping e consulta SNMP nos roteadores e nas OLTs, e manda o resultado por **HTTPS** para o servidor. Ele só abre conexões de saída, então o provedor não precisa abrir nenhuma porta na rede dele.
+>
+> No servidor, a **API**, escrita com **FastAPI**, recebe as medições, grava no banco **PostgreSQL**, roda a correlação e, se for o caso, abre o chamado e manda o aviso por **Telegram** ou **e-mail**. A equipe do NOC acompanha tudo pelo **navegador**, numa interface que a própria API entrega.
+>
+> O desenho da rede vem de fora: de uma planilha, do **Zabbix**, do relatório do sistema de gestão do provedor ou dos próprios roteadores, pelo **LLDP**. E para o roteador Wi-Fi do cliente, o ProvNOC conversa com o **GenieACS**, pelo protocolo TR-069.
+>
+> Tudo roda em contêineres **Docker**, com HTTPS feito pelo **Caddy**, e cada mudança no código passa por mais de 500 testes automáticos no **GitHub**. Todas as ferramentas são livres: o provedor não paga licença para usar.
 >
 > Para testar tudo isso sem ter um provedor de verdade, montamos uma rede de laboratório. O João vai mostrar.
+
+**Tabela de apoio** (para as perguntas):
+
+| Camada | Ferramenta | Para que serve |
+|---|---|---|
+| Coleta | Ping (ICMP) e SNMP v2c e v3 | Saber se o equipamento responde e ler o tempo ligado e o estado das interfaces. O cliente SNMP foi escrito no próprio projeto, em Python |
+| Coleta | Coletor remoto (agente em Python) | Roda dentro da rede do provedor e envia as medições em lotes por HTTPS, só com conexões de saída |
+| Topologia | Planilha CSV, Zabbix, relatório do ERP, LLDP | De onde vem o desenho da rede, com prévia antes de gravar e opção de desfazer |
+| Servidor | Python, FastAPI e Uvicorn | A API: recebe a coleta, faz a correlação, abre e resolve os chamados |
+| Dados | PostgreSQL 16, SQLAlchemy e Alembic | O banco; o Alembic versiona cada mudança na estrutura do banco |
+| Interface | HTML, CSS e JavaScript, sem framework | As telas do NOC, servidas pela própria API; a topologia em diagrama e o mapa com OpenStreetMap |
+| Avisos | Telegram e e-mail | Avisar a equipe quando um chamado abre e quando resolve |
+| Cliente final | GenieACS (TR-069) | Ler e reiniciar o roteador Wi-Fi da casa do cliente |
+| Segurança | Sessão em cookie HttpOnly com JWT, senhas com scrypt, 2FA por aplicativo (TOTP) | Login, sessão e verificação em duas etapas |
+| Implantação | Docker Compose e Caddy | Subir em produção com HTTPS automático |
+| Laboratório | Docker, QEMU, MikroTik CHR (RouterOS 7.16, OSPF), GNS3 | A rede de teste com roteadores reais |
+| Qualidade | pytest e GitHub Actions | Mais de 500 testes automáticos a cada mudança no código |
 
 **Passagem:** "O João vai mostrar a rede que montamos para testar."
 
 ---
 
-## 3. A rede de laboratório e os resultados (João, 3:00)
+## 3. A rede de laboratório e os resultados (João, 2:30)
+
+Se o tempo apertar, pule o parágrafo do erro que o piloto encontrou e deixe para as perguntas.
 
 **Na tela:** slide com o desenho da rede de Altamira (abaixo); depois um slide com os quatro números do piloto.
 
@@ -90,7 +138,7 @@ As falas abaixo são sugestões. Não leiam: usem como guia e falem com as próp
 
 ---
 
-## 4. Demonstração ao vivo (Wilbert, 5:00)
+## 4. Demonstração ao vivo (Wilbert, 4:30)
 
 **Na tela:** o navegador, com duas abas já abertas e logadas (veja o checklist): **aba 1** ProvNOC (http://127.0.0.1:8000/app, usuário `noc.altamira`) e **aba 2** WebFig da BORDA-01 (http://127.0.0.1:8091, usuário `admin`).
 
@@ -134,6 +182,7 @@ O chamado se resolve uns 40 s depois do Enable, durante o encerramento. Se der t
 |---|---|---|
 | Funciona com equipamento real? | Wilbert | Os roteadores da demonstração são RouterOS de verdade, lidos por SNMP padrão. As OLTs dependem do fabricante: o ProvNOC lê por um perfil de OIDs por fabricante, que precisa ser validado num piloto. |
 | Por que não usar só o Zabbix? | Daniel | O Zabbix alerta por equipamento. O ProvNOC importa a rede do Zabbix e acrescenta a causa raiz pela topologia, o impacto em clientes e o chamado. Os dois podem conviver. |
+| Por que essas ferramentas? | Daniel | São livres e conhecidas: Python e FastAPI são simples de manter, o PostgreSQL é um banco robusto e gratuito, e o Docker faz o sistema subir igual em qualquer servidor. O provedor não paga licença. |
 | E se a topologia estiver errada? | Daniel | É o ponto mais frágil, e o sistema ajuda: sugere ligações lendo o LLDP dos roteadores, mostra a prévia antes de gravar, deixa desfazer importação e avisa equipamento sem pai (órfão). |
 | Quanto tempo para detectar? | João | Três ciclos sem resposta. Com ciclo de 1 minuto, cerca de 3 minutos; no laboratório, com 15 segundos, cerca de 35 segundos. |
 | E se o próprio coletor cair? | Wilbert | O sistema mostra "coletor sem sinal" no painel e avisa a equipe, mas não abre chamado de rede, porque não sabe se a rede caiu. |
