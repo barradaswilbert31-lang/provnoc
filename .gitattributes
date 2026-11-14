@@ -11,3 +11,5 @@ lab/routeros/*.sh text eol=lf
 lab/altamira/*.sh text eol=lf
 # configurações coladas no console do RouterOS
 lab/gns3/rsc/*.rsc text eol=lf
+*.pptx binary
+*.mp4 binary
