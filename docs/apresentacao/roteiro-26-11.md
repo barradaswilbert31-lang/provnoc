@@ -13,6 +13,8 @@
 | 5 | Limites, próximos passos e encerramento | Ruberty | 1:00 | 15:00 |
 | | Perguntas | todos (tabela no fim) | | |
 
+**Slides:** `docs/apresentacao/slides/ProvNOC-Apresentacao.pptx` (11 slides, pouco texto; a fala de cada slide está nas anotações do apresentador). Ruberty: 1 a 3 e 10 a 11 · Daniel: 4 a 6 · João: 7 e 8 · Wilbert: 9 (depois troca para o navegador).
+
 As falas abaixo são sugestões. Não leiam: usem como guia e falem com as próprias palavras. Cada um ensaia a sua parte cronometrando.
 
 ---

@@ -248,3 +248,6 @@ docs/tutorial/producao/bk/
 docs/apresentacao/video/saida*/
 docs/apresentacao/video/voz_lista.json
 docs/apresentacao/video/*.mp4
+
+# prévia dos slides (gerada pelo gerar_slides.ps1)
+docs/apresentacao/slides/previa/
