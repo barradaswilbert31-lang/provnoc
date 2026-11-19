@@ -8,6 +8,11 @@ set -e
 IMG=$(ls /chr/*.img)
 for r in borda cen bra; do [ -f /discos/$r.img ] || cp "$IMG" /discos/$r.img; done
 
+# ao religar o contêiner (docker start), sobram do boot anterior os arquivos dos namespaces das OLTs:
+# limpa tudo antes de montar de novo
+for n in cen bra; do ip netns del olt-$n 2>/dev/null || rm -f /run/netns/olt-$n /var/run/netns/olt-$n; done
+for l in tap-ger tap-cen tap-bra br-cen br-bra v-cen v-bra; do ip link del $l 2>/dev/null || true; done
+
 # LAN de gerência: o contêiner é o "computador do NOC"
 ip tuntap add dev tap-ger mode tap
 ip addr add 10.255.0.10/24 dev tap-ger
