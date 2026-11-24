@@ -212,7 +212,8 @@ Quem está na tabela responde; se não souber, passa para o Wilbert. Resposta cu
 - [ ] Slides abertos no modo apresentador, conferindo as anotações.
 
 **Uma hora antes** (no computador da apresentação, na raiz do repositório)
-- [ ] `docker start provnoc-altamira` (os roteadores levam alguns minutos para ligar).
+- [ ] Abrir o **Docker Desktop** e esperar ele dizer que está rodando (depois de reiniciar o computador ele não abre sozinho).
+- [ ] `docker start provnoc-db-1 provnoc-altamira`: liga o banco e os roteadores (os roteadores levam alguns minutos).
 - [ ] ProvNOC, em `backend/`: `SCHEDULER_ENABLED=false BACKUP_ENABLED=false SCHEDULER_INTERVAL=15 python -m uvicorn app.main:app --port 8000`
 - [ ] Em *Coleta e coletores*, o `altamira-gerencia` com sinal; dashboard todo verde.
 - [ ] Nenhum chamado de ensaio aberto ou só resolvido: abra cada um e clique **Fechar**. Um chamado resolvido há menos de 30 minutos é *reaberto* na próxima queda do mesmo equipamento, e a demonstração mostraria "reaberto" em vez de um chamado novo. Atalho: em `docs/apresentacao/video/`, `PROVNOC_DEMO_SENHA=<senha do noc.altamira> python gravar_demo.py preparar`.
