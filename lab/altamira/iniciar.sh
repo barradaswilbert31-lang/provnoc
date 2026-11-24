@@ -70,6 +70,7 @@ socat TCP-LISTEN:8000,bind=127.0.0.1,fork,reuseaddr TCP4:host.docker.internal:80
 
 # coletor do ProvNOC: começa quando o preparar.py gravar o agente.env, e volta se cair
 (
+  set +e   # o coletor sai com erro quando o token é revogado: o laço precisa continuar e reler o agente.env
   while [ ! -f /lab/agente.env ]; do sleep 5; done
   cd /provnoc
   while true; do
