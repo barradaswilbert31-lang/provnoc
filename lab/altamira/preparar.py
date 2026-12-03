@@ -11,6 +11,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path.cwd()))
 
+from sqlalchemy import text  # noqa: E402
+
 from app import provedores, remoto  # noqa: E402
 from app.altamira import SLUG  # noqa: E402
 from app.db import engine  # noqa: E402
@@ -27,6 +29,10 @@ def main() -> int:
     for c in remoto.listar(engine, p.id):
         if c["nome"] == NOME and c.get("situacao") != "revogado":
             remoto.revogar(engine, c["id"], p.id)
+    # o nome é único por provedor, inclusive entre os revogados: o antigo fica no histórico com o id no nome
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE collectors SET name = left(name, 18) || '-rev' || id "
+                          "WHERE provedor_id = :p AND name = :n AND NOT active"), {"p": p.id, "n": NOME})
     _, token = remoto.registrar(engine, NOME, provedor=p.id)
     ARQUIVO.write_text(
         "# gerado por preparar.py; contém o token do coletor: não commitar\n"
