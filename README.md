@@ -13,7 +13,7 @@ Plataforma web de monitoramento, topologia e chamados para provedores de interne
 - Tutorial em vídeo (10 capítulos, 50 min) e guias: [docs/tutorial/README.md](docs/tutorial/README.md) (os vídeos ficam fora do git)
 
 ## Equipe
-Wilbert Barradas, Ruberty Carlos, Daniel Mendes, Ana Keliny, João Freire
+Wilbert Barradas, Ruberty Carlos, Daniel Mendes, Ana Keliny, João Freire, Luiz Matheus
 
 Disciplina: Experiência aplicada em infraestrutura e segurança
 Professor: Rafael De Souza Alfaia
